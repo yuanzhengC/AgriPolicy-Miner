@@ -36,3 +36,40 @@
 ### 4. Git Commit 摘要
 - Commit Message: `feat: 初始化 AgriPolicy Miner 工程规范、农经技能与阶段一可运行 MVP`
 - 主要变更：新增 `.gitignore`、`.env.example`、`requirements.txt`、`.agents/` 规则/工作流/双 Skills、`data/` 词典与示例政策、`src/` 四大核心模块、`app.py` 及 `docs/` 日志与交接文档。
+
+---
+
+## 阶段二：导入真实 2020—2026 年中央一号文件、四引擎升级与农经科研能力增强（2026-12-26）
+
+### 1. 真实需求与目标
+- 将原 3 份示例短文本迁移备份至 `data/demo_mock/`；从权威公开政务来源采集 **2020—2026 年共 7 份真实中央一号文件完整全文**（UTF-8 编码），存入 `data/sample_policies/2020_中央一号文件.txt` ~ `2026_中央一号文件.txt` 并严格核查字数与正文完整性（严禁编造正文）；
+- 扩展 AI 引擎为 **DeepSeek / Gemini / OpenAI (GPT) / 离线规则兜底** 四种模式（OpenAI 默认 `https://api.openai.com/v1`、`gpt-4o-mini`，优先读取 `.env` 中的 `OPENAI_API_KEY`），侧边栏新增折叠项“高级设置：自定义 Base URL”；
+- 优化长文本公文条款切分、提供“快速精选模式”与“全量深度模式”、新增实时进度条（`st.progress`）、本地缓存复用（`data/cache/`）与“重新强制编码”按钮；增强 API Key `.strip()` 清洗以及 `401` 鉴权失败/余额不足立即熔断机制；
+- 升级农经实证科研价值：新增**每万字词频密度**（`*_per_10k`，消除篇幅偏差），在 Tab 4 明确标注编码引擎来源与生成时间，并新增可直接运行的 **Stata `.do` 实证示例代码**预览与一键下载。
+
+### 2. 设计与实现方案
+- **真实 7 年中央一号文件采集与质量核查**：
+  - 将原示例文本迁移至 `data/demo_mock/`；
+  - 通过检索中国政府网（`gov.cn`）、生态环境部（`mee.gov.cn`）与共产党员网（`12371.cn`）权威公开页面，编写 HTML 正文提取与清洗脚本抓取 2020—2026 年全部 7 份官方全文，逐篇核验字符数、首尾正文与编号条款结构：
+    - `2020_中央一号文件.txt`（9,512 字，32 条实质条款，来源 `mee.gov.cn`）
+    - `2021_中央一号文件.txt`（11,170 字，34 条实质条款，来源 `gov.cn`）
+    - `2022_中央一号文件.txt`（9,934 字，37 条实质条款，来源 `gov.cn`）
+    - `2023_中央一号文件.txt`（9,129 字，36 条实质条款，来源 `gov.cn`）
+    - `2024_中央一号文件.txt`（7,830 字，30 条实质条款，来源 `gov.cn`）
+    - `2025_中央一号文件.txt`（7,672 字，32 条实质条款，来源 `mee.gov.cn`）
+    - `2026_中央一号文件.txt`（7,649 字，28 条实质条款，来源 `12371.cn`）
+- **公文条款智能切分与编码引擎增强**：
+  - `src/text_processor.py`：重构 `split_clauses()`，优先按公文自然段与 `（一）` 等标准条目标号提取完整政策条目，自动过滤发文标题、日期行、电头、纯一级章节标题及号召性结语；新增 `select_core_clauses()` 支持快速精选模式全文章节均匀抽样（7 份共 56 条；全量深度模式共 229 条）；
+  - `src/llm_coder.py`：扩展 `ENGINE_CONFIGS` 加入 `OpenAI (GPT)`；新增 `resolve_base_url()` 支持自定义 Base URL；实现 `build_cache_key()`、`load_cached_coding_result()` 与 `save_coding_result_to_cache()` 持久化至 `data/cache/`（已在 `.gitignore` 中忽略 `data/cache/*.json`）；新增 `classify_fatal_api_error()` 对 HTTP 401/402/404 与余额不足立刻中止后续批次并给出中文排查指引；
+  - `src/quant_analyzer.py` & `src/visualizer.py`：新增六大维度 `*_per_10k`（每万字词频密度）并默认展示于 Tab 2 趋势折线图；新增 `generate_stata_do_script()` 自动生成含 `import delimited`、`tsset year`、中文 `label variable`、`summarize` 与 `twoway connected` 趋势图的 `.do` 脚本；
+  - `app.py` & `.env.example`：升级侧边栏四引擎与自定义 Base URL 折叠栏，Tab 3 加入编码模式切换、进度条、缓存复用提示与“重新强制编码”按钮，Tab 4 加入面板元数据溯源条与四合一导出（`.xlsx` / `.csv` / `.do` / `.md`）。
+
+### 3. 实际报错与修复过程
+- **采集源多站点容错**：抓取 2021 年文件时新华网旧链接返回 `HTTP 404`、法院网页面正文解析为 0 字，脚本自动顺延至中国政府网 `gov.cn` 官方页成功抓取（11,170 字）；抓取 2026 年文件时部分地方站与部委页面采用动态渲染或导航页（0 字或仅 1,113 字），脚本自动回退至共产党员网（`12371.cn`）权威全文页成功抓取（7,649 字，27 条完整编号条目）。
+- **验证脚本运行环境排查**：
+  1. 在 scratch 目录直接执行 `verify_phase2.py` 时触发 `ModuleNotFoundError: No module named 'src'`，系脚本位于项目目录外导致 `sys.path[0]` 非项目根目录，设置 `$env:PYTHONPATH='.'` 后解决；
+  2. `AppTest.from_file("app.py")` 报 `FileNotFoundError`，系 Streamlit 相对路径按调用脚本所在目录解析所致，改为传入 `app.py` 绝对路径后复测全部通过（0 异常、0 告警，4 个引擎切换、7 份文件加载、缓存命中及 4 项下载按钮均验证正常）。
+
+### 4. Git Commit 摘要
+- Commit Message: `feat: 接入 2020-2026 真实中央一号文件，新增 GPT 引擎、本地缓存与 Stata .do 实证导出`
+- 主要变更：迁移示例文本至 `data/demo_mock/`；新增 7 份 2020–2026 年中央一号文件全文；更新 `.env.example`、`.gitignore`、`src/text_processor.py`、`src/llm_coder.py`、`src/quant_analyzer.py`、`src/visualizer.py`、`app.py` 及交接/日志文档。

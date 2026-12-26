@@ -66,7 +66,7 @@ def find_chinese_font() -> Optional[str]:
 
 def plot_dimension_trends(
     dim_long_df: pd.DataFrame,
-    metric_col: str = "关注度占比(%)",
+    metric_col: str = "每万字词频密度",
 ) -> go.Figure:
     """绘制六大农经核心维度年度演化交互式折线图。"""
     if dim_long_df.empty:
@@ -75,6 +75,14 @@ def plot_dimension_trends(
         return fig
 
     ordered_df = dim_long_df.sort_values(["年份数值", "维度"])
+    hover_cols = {
+        "词频": True,
+        "关注度占比(%)": ":.2f",
+        "六维内部占比(%)": ":.2f",
+    }
+    if "每万字词频密度" in ordered_df.columns:
+        hover_cols["每万字词频密度"] = ":.2f"
+
     fig = px.line(
         ordered_df,
         x="年份",
@@ -82,11 +90,7 @@ def plot_dimension_trends(
         color="维度",
         markers=True,
         color_discrete_sequence=DIMENSION_COLORS,
-        hover_data={
-            "词频": True,
-            "关注度占比(%)": ":.2f",
-            "六维内部占比(%)": ":.2f",
-        },
+        hover_data=hover_cols,
         title=f"六大农经核心维度年度演化趋势（指标：{metric_col}）",
     )
     fig.update_traces(line=dict(width=2.8), marker=dict(size=8))

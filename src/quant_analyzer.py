@@ -1,4 +1,4 @@
-"""涉农政策词频统计、六大农经维度演化量化、Stata 面板构建与学术报告生成模块。"""
+"""涉农政策词频统计、六大农经维度演化量化（含每万字词频密度）、Stata 面板与 .do 脚本及学术报告生成模块。"""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ AGRI_DIMENSIONS: Dict[str, Dict[str, Any]] = {
             "粮食最低收购价", "最低收购价", "生产者补贴", "稻谷补贴", "玉米大豆",
             "大豆油料", "菜篮子", "大食物观", "党政同责", "农田水利",
             "粮食储备", "粮食生产", "播种面积", "耕地占补平衡", "耕地非农化",
-            "耕地非粮化", "耕地", "粮食", "种粮", "单产", "主粮",
+            "耕地非粮化", "耕地", "粮食", "种粮", "单产", "主粮", "大豆", "油料",
         ],
     },
     "绿色低碳农业": {
@@ -31,7 +31,7 @@ AGRI_DIMENSIONS: Dict[str, Dict[str, Any]] = {
             "碳达峰", "碳中和", "农业碳汇", "生态保护补偿", "休耕轮作",
             "草原生态保护", "长江十年禁渔", "农村人居环境整治", "厕所革命",
             "农业节水灌溉", "绿色农产品", "有机农产品", "绿色低碳", "绿色兴农",
-            "生态", "低碳", "环保", "面源污染", "人居环境",
+            "生态", "低碳", "环保", "面源污染", "人居环境", "生态环境", "秸秆", "农膜",
         ],
     },
     "数字乡村与智慧农业": {
@@ -41,7 +41,7 @@ AGRI_DIMENSIONS: Dict[str, Dict[str, Any]] = {
             "农村物流体系", "物联网", "大数据", "人工智能", "遥感监测",
             "北斗导航", "智能农机", "无人机植保", "数字农田", "智慧牧场",
             "区块链溯源", "信息进村入户", "乡村数字治理", "直播带货", "数字化",
-            "互联网", "电商", "信息技术", "冷链物流",
+            "互联网", "电商", "信息技术", "冷链物流", "冷链", "信息基础设施", "宽带",
         ],
     },
     "新型经营主体与社会化服务": {
@@ -51,7 +51,7 @@ AGRI_DIMENSIONS: Dict[str, Dict[str, Any]] = {
             "农业生产托管", "农民合作社", "家庭农场", "农业产业化龙头企业",
             "适度规模经营", "农村集体经济", "三权分置", "第二轮土地承包",
             "土地延包", "农村产权交易", "职业农民", "高素质农民", "代耕代种",
-            "供销合作社", "土地承包", "承包地", "社会化服务", "专业化服务",
+            "供销合作社", "土地承包", "承包地", "社会化服务", "专业化服务", "宅基地",
         ],
     },
     "乡村产业与农民增收": {
@@ -62,7 +62,7 @@ AGRI_DIMENSIONS: Dict[str, Dict[str, Any]] = {
             "产业融合发展", "农村一二三产业融合", "脱贫攻坚成果", "防止返贫",
             "消费帮扶", "庭院经济", "农民工就业", "以工代赈", "城乡融合发展",
             "宜居宜业和美乡村", "联农带农", "返乡入乡创业", "产销对接",
-            "产业兴农", "质量兴农", "返贫", "增收",
+            "产业兴农", "质量兴农", "返贫", "增收", "富民产业", "脱贫攻坚",
         ],
     },
     "农业科技与种业振兴": {
@@ -72,12 +72,12 @@ AGRI_DIMENSIONS: Dict[str, Dict[str, Any]] = {
             "种质资源", "农业科技", "农业关键核心技术", "农机装备", "高端智能农机",
             "丘陵山区农机", "农业科研院所", "基层农技推广", "科技小院",
             "科技特派员", "农业现代化", "农业全要素生产率", "现代设施农业",
-            "植物工厂", "农业强国", "种业", "农机", "科技攻关", "自立自强",
+            "植物工厂", "农业强国", "种业", "农机", "科技攻关", "自立自强", "设施农业",
         ],
     },
 }
 
-# Stata 面板变量说明表，用于界面展示与实证论文附录参考
+# Stata 面板变量说明表，用于界面展示、Excel 导出与 .do 变量标签生成
 PANEL_VARIABLE_DICTIONARY: List[Dict[str, str]] = [
     {"变量名": "year", "含义": "政策发布年份（面板时间维度 t）", "计算口径": "从文件名或文本首部正则提取的 4 位年份"},
     {"变量名": "doc_count", "含义": "当年纳入样本的政策文件数", "计算口径": "按年度汇总的文件份数"},
@@ -95,12 +95,27 @@ for _dim_name, _dim_meta in AGRI_DIMENSIONS.items():
                 "计算口径": "该维度关键词在当年有效分词中出现的总次数",
             },
             {
+                "变量名": f"{_code}_per_10k",
+                "含义": f"【{_dim_name}】每万字词频密度",
+                "计算口径": f"{_code}_freq / total_chars × 10000（消除不同年份文件篇幅偏差）",
+            },
+            {
                 "变量名": f"{_code}_attn_pct",
                 "含义": f"【{_dim_name}】政策关注度占比(%)",
                 "计算口径": f"{_code}_freq / total_tokens × 100",
             },
         ]
     )
+
+TOOL_VARIABLE_LABELS: Dict[str, str] = {
+    "coded_clauses": "AI 政策工具编码条款总数",
+    "tool_supply_cnt": "供给型政策工具条款数",
+    "tool_supply_pct": "供给型政策工具占比(%)",
+    "tool_demand_cnt": "需求型政策工具条款数",
+    "tool_demand_pct": "需求型政策工具占比(%)",
+    "tool_env_cnt": "环境型政策工具条款数",
+    "tool_env_pct": "环境型政策工具占比(%)",
+}
 
 
 def get_all_dimension_keywords() -> List[str]:
@@ -154,14 +169,13 @@ def get_top_keywords_df(
 def analyze_dimensions_by_year(
     docs: List[Dict[str, Any]],
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """按年份汇总六大农经核心维度词频与关注度占比，输出面板 DataFrame 与可视化长表。"""
+    """按年份汇总六大农经核心维度词频、每万字词频密度与关注度占比，输出面板与可视化长表。"""
     ensure_dimension_words_loaded()
 
     grouped: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
     for doc in docs:
         yr = doc.get("year")
         if yr is None:
-            # 未识别到年份的文件归入 0，便于提示用户补充年份
             yr = 0
         grouped[int(yr)].append(doc)
 
@@ -198,10 +212,12 @@ def analyze_dimensions_by_year(
         for dim_name, meta in AGRI_DIMENSIONS.items():
             code = meta["code"]
             freq = dim_freqs[dim_name]
+            per_10k = round(freq / total_chars * 10000, 2) if total_chars > 0 else 0.0
             attn_pct = round(freq / total_tokens * 100, 2) if total_tokens > 0 else 0.0
             rel_pct = round(freq / dim_total_freq * 100, 2) if dim_total_freq > 0 else 0.0
 
             panel_row[f"{code}_freq"] = freq
+            panel_row[f"{code}_per_10k"] = per_10k
             panel_row[f"{code}_attn_pct"] = attn_pct
 
             long_rows.append(
@@ -210,6 +226,7 @@ def analyze_dimensions_by_year(
                     "年份数值": yr,
                     "维度": dim_name,
                     "词频": freq,
+                    "每万字词频密度": per_10k,
                     "关注度占比(%)": attn_pct,
                     "六维内部占比(%)": rel_pct,
                 }
@@ -264,6 +281,124 @@ def merge_tool_shares_into_panel(
     return merged
 
 
+def generate_stata_do_script(
+    panel_df: pd.DataFrame,
+    engine_label: str = "尚未执行 AI 政策工具编码（仅含六大农经维度指标）",
+    generated_at: Optional[str] = None,
+    csv_filename: str = "agripolicy_panel.csv",
+) -> str:
+    """自动生成可直接运行的 Stata 实证分析 .do 脚本（导入、中文变量标签、描述统计、趋势图）。"""
+    ts = generated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    label_map: Dict[str, str] = {item["变量名"]: item["含义"] for item in PANEL_VARIABLE_DICTIONARY}
+    label_map.update(TOOL_VARIABLE_LABELS)
+
+    lines: List[str] = [
+        "* =============================================================================",
+        "* AgriPolicy Miner —— 涉农政策文本量化实证分析 Stata 示例脚本",
+        f"* 编码引擎来源 : {engine_label}",
+        f"* 面板生成时间 : {ts}",
+        "* 编码说明     : 本脚本与导出的 UTF-8-SIG CSV 面板文件配套使用（建议 Stata 16+）",
+        "* =============================================================================",
+        "",
+        "clear all",
+        "set more off",
+        "",
+        "* 1. 导入 AgriPolicy Miner 导出的涉农政策年度面板数据（将路径替换为本地保存目录）",
+        f'import delimited "{csv_filename}", encoding("utf-8") clear',
+        "",
+        "* 2. 声明年度时间序列结构",
+        "sort year",
+        "tsset year",
+        "",
+        "* 3. 为面板变量设置中文学术标签",
+    ]
+
+    for col in panel_df.columns:
+        cn_label = label_map.get(col, col)
+        lines.append(f'label variable {col} "{cn_label}"')
+
+    per_10k_vars = [f"{meta['code']}_per_10k" for meta in AGRI_DIMENSIONS.values() if f"{meta['code']}_per_10k" in panel_df.columns]
+    attn_vars = [f"{meta['code']}_attn_pct" for meta in AGRI_DIMENSIONS.values() if f"{meta['code']}_attn_pct" in panel_df.columns]
+    tool_pct_vars = [c for c in ("tool_supply_pct", "tool_demand_pct", "tool_env_pct") if c in panel_df.columns]
+
+    lines.extend(
+        [
+            "",
+            "* 4. 核心政策量化指标描述性统计（每万字词频密度与关注度占比）",
+            f"summarize total_chars total_tokens {' '.join(per_10k_vars)}",
+            f"summarize {' '.join(attn_vars)}",
+        ]
+    )
+
+    if tool_pct_vars:
+        lines.extend(
+            [
+                "",
+                "* 4.1 Rothwell & Zegveld 三类政策工具结构占比描述性统计",
+                f"summarize coded_clauses {' '.join(tool_pct_vars)}",
+            ]
+        )
+
+    lines.extend(
+        [
+            "",
+            "* 5. 绘制六大农经核心维度“每万字词频密度”年度演化趋势图",
+            "twoway ///",
+        ]
+    )
+
+    dim_items = list(AGRI_DIMENSIONS.items())
+    legend_parts: List[str] = []
+    for idx, (dim_name, meta) in enumerate(dim_items, start=1):
+        var_name = f"{meta['code']}_per_10k"
+        if var_name not in panel_df.columns:
+            continue
+        sep = " ///"
+        lines.append(f"    (connected {var_name} year, lwidth(medthick) msize(small)){sep}")
+        legend_parts.append(f'{idx} "{dim_name}"')
+
+    lines.extend(
+        [
+            '    , title("历年中央一号文件六大农经维度政策关注度演化") ///',
+            '      subtitle("指标：每万字词频密度（次/万字，已消除篇幅长度偏差）") ///',
+            '      xtitle("年份") ytitle("每万字词频密度（次/万字）") ///',
+            "      xlabel(#7) ///",
+            f"      legend(order({' '.join(legend_parts)}) cols(2) size(small) position(6)) ///",
+            '      scheme(s1color) graphregion(color(white))',
+            "",
+            "* 导出高清论文插图",
+            'graph export "agripolicy_dim_trends.png", replace width(2400)',
+            "",
+        ]
+    )
+
+    if tool_pct_vars:
+        lines.extend(
+            [
+                "* 6. 绘制三类政策工具年度占比变化趋势图",
+                "twoway ///",
+                '    (connected tool_supply_pct year, lwidth(medthick)) ///',
+                '    (connected tool_demand_pct year, lwidth(medthick)) ///',
+                '    (connected tool_env_pct year, lwidth(medthick)) ///',
+                '    , title("涉农政策工具三分法结构占比演化（%）") ///',
+                '      xtitle("年份") ytitle("工具占比（%）") ///',
+                '      legend(order(1 "供给型工具" 2 "需求型工具" 3 "环境型工具") cols(3) position(6)) ///',
+                '      scheme(s1color) graphregion(color(white))',
+                'graph export "agripolicy_tool_trends.png", replace width(2400)',
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            "* 7. 实证对接提示：可按 year 与省级宏观面板或农户微观调查数据 merge m:1 year",
+            "* 示例：merge m:1 year using \"provincial_agri_panel.dta\", keep(match) nogen",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def _df_to_markdown_table(df: pd.DataFrame) -> str:
     """不依赖 tabulate 外部库，将 DataFrame 转为标准 GitHub 风格 Markdown 表格。"""
     if df.empty:
@@ -287,9 +422,10 @@ def generate_markdown_report(
     coded_df: Optional[pd.DataFrame] = None,
     academic_summary: Optional[str] = None,
     coding_engine: Optional[str] = None,
+    generated_at: Optional[str] = None,
 ) -> str:
     """依据 econ-report-writer 规范生成农经学术风格 Markdown 量化分析报告。"""
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    now_str = generated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     valid_years = sorted({d["year"] for d in docs if d.get("year") is not None})
     year_span = (
         f"{valid_years[0]}—{valid_years[-1]}年"
@@ -302,7 +438,7 @@ def generate_markdown_report(
     lines: List[str] = [
         "# 涉农政策文本挖掘与量化分析报告",
         "",
-        f"- **生成系统**：AgriPolicy Miner（涉农政策文本挖掘与量化分析系统）",
+        "- **生成系统**：AgriPolicy Miner（涉农政策文本挖掘与量化分析系统）",
         f"- **生成时间**：{now_str}",
         f"- **样本跨度**：{year_span}（共 {len(docs)} 份政策文本，总字符数 {total_chars:,} 字，清洗后有效词数 {total_tokens:,} 词）",
         f"- **政策工具编码引擎**：{coding_engine or '尚未执行政策工具编码'}",
@@ -315,7 +451,7 @@ def generate_markdown_report(
             f"本研究共纳入 {len(docs)} 份涉农政策文本，覆盖时间区间为 {year_span}。"
             "在文本预处理环节，系统基于 `jieba` 分词引擎加载了涵盖粮食安全、新型农业经营主体、绿色低碳农业、"
             "数字乡村与农业新质生产力等领域的农经专业自定义词典，并剔除通用中文及涉农公文停用词、"
-            "单字及非中文符号，以确保政策注意力测度与高频关键词识别的学科准确性。"
+            "单字及非中文符号，同时采用**每万字词频密度**消除不同年份政策文件篇幅长度差异带来的测度偏差。"
         ),
         "",
     ]
@@ -327,7 +463,7 @@ def generate_markdown_report(
                 "年份": d["year"] if d["year"] is not None else "未识别",
                 "字符数": d["char_count"],
                 "有效词数": d["token_count"],
-                "切分条款数": d["clause_count"],
+                "实质条款数": d["clause_count"],
             }
             for d in docs
         ]
@@ -338,39 +474,38 @@ def generate_markdown_report(
     # 二、六大核心维度演化分析
     lines.extend(["## 二、政策注意力演化分析（六大农经核心维度）", ""])
     if not dim_long_df.empty:
-        pivot_attn = (
+        pivot_density = (
             dim_long_df.pivot_table(
                 index="年份",
                 columns="维度",
-                values="关注度占比(%)",
+                values="每万字词频密度",
                 aggfunc="sum",
                 fill_value=0.0,
             )
             .reset_index()
         )
-        lines.append("下表汇报了各年度六大农经核心维度的政策关注度占比（计算口径：`维度词频 / 当年有效分词总数 × 100%`）：")
+        lines.append("下表汇报了各年度六大农经核心维度的**每万字词频密度**（计算口径：`维度词频 / 当年总字符数 × 10000`，消除篇幅长度偏差）：")
         lines.append("")
-        lines.append(_df_to_markdown_table(pivot_attn))
+        lines.append(_df_to_markdown_table(pivot_density))
         lines.append("")
 
-        # 自动提炼主导维度与增长最快维度
-        dim_avg = dim_long_df.groupby("维度")["关注度占比(%)"].mean().sort_values(ascending=False)
+        dim_avg = dim_long_df.groupby("维度")["每万字词频密度"].mean().sort_values(ascending=False)
         top_dim = dim_avg.index[0]
         top_dim_val = dim_avg.iloc[0]
         insight_parts = [
-            f"从样本期平均关注度来看，**{top_dim}**占据最高政策注意力（均值 {top_dim_val:.2f}%），"
-            "体现了其在“三农”工作布局中的压舱石地位。"
+            f"从样本期平均词频密度来看，**{top_dim}**保持最高政策关注强度（均值 {top_dim_val:.2f} 次/万字），"
+            "体现出其在国家“三农”战略布局中的核心压舱石地位。"
         ]
         if len(valid_years) >= 2:
             first_yr, last_yr = str(valid_years[0]), str(valid_years[-1])
-            first_map = dim_long_df[dim_long_df["年份"] == first_yr].set_index("维度")["关注度占比(%)"]
-            last_map = dim_long_df[dim_long_df["年份"] == last_yr].set_index("维度")["关注度占比(%)"]
+            first_map = dim_long_df[dim_long_df["年份"] == first_yr].set_index("维度")["每万字词频密度"]
+            last_map = dim_long_df[dim_long_df["年份"] == last_yr].set_index("维度")["每万字词频密度"]
             diffs = (last_map - first_map).dropna().sort_values(ascending=False)
             if not diffs.empty and diffs.iloc[0] > 0:
                 fastest_dim = diffs.index[0]
                 insight_parts.append(
-                    f"从历时演化看，对比 {first_yr} 年与 {last_yr} 年，**{fastest_dim}**的政策关注度增幅最为突出"
-                    f"（提升 {diffs.iloc[0]:.2f} 个百分点），反映出涉农政策重心正加速向现代化与高质量发展方向演进。"
+                    f"从历时演化看，对比 {first_yr} 年与 {last_yr} 年，**{fastest_dim}**的每万字词频密度增幅最为显著"
+                    f"（净增 {diffs.iloc[0]:.2f} 次/万字），反映出中央“三农”政策重心正加速向农业农村现代化演进。"
                 )
         lines.append(" ".join(insight_parts))
         lines.append("")
@@ -405,7 +540,7 @@ def generate_markdown_report(
         if coding_engine and "离线" in coding_engine:
             lines.append(
                 "> **方法稳健性提示**：本次编码采用离线规则兜底模式，结果基于领域词库规则匹配生成；"
-                "正式学术论文实证建议切换至 DeepSeek 或 Gemini 大模型引擎并辅以人工抽样复核（如计算 Cohen's Kappa 一致性系数）。"
+                "正式学术论文实证建议切换至 DeepSeek、Gemini 或 OpenAI (GPT) 大模型引擎并辅以人工抽样复核（如计算 Cohen's Kappa 一致性系数）。"
             )
             lines.append("")
     else:
@@ -431,15 +566,15 @@ def generate_markdown_report(
             "",
             "### 1. Stata 实证面板变量对接建议",
             (
-                "本系统导出的面板数据（`.csv` 采用 `UTF-8-SIG` 编码，可直接被 Windows Excel 与 Stata 16+ 无乱码读取）"
-                "包含年份 `year`、有效总词数 `total_tokens` 以及六大维度的词频（`*_freq`）与政策关注度占比（`*_attn_pct`）。"
-                "在农业经济管理实证研究中，建议按以下方式使用："
+                "本系统导出的面板数据（`.csv` 采用 `UTF-8-SIG` 编码，并配套提供可直接运行的 `.do` 实证脚本）"
+                "包含年份 `year`、总字符数 `total_chars`、有效总词数 `total_tokens` 以及六大维度的词频（`*_freq`）、"
+                "**每万字词频密度**（`*_per_10k`）与政策关注度占比（`*_attn_pct`）。在农业经济管理实证研究中建议："
             ),
-            "- **核心解释变量构造**：可将各维度关注度占比（如 `green_agri_attn_pct`、`digital_rural_attn_pct`）作为宏观政策强度代理变量，与《中国农村统计年鉴》省级面板或 CFPS/CRRS 农户微观数据按 `year` 合并，构建交互项（如 `政策关注度 × 粮食主产区虚拟变量`）进行连续型 DID 或双向固定效应（TWFE）估计；",
-            "- **稳健性检验**：建议将 `*_attn_pct` 替换为对数词频 `ln(*_freq + 1)` 或替换样本窗口期进行稳健性检验。",
+            "- **基准回归核心变量**：优先选用消除篇幅长度偏差的 `*_per_10k`（每万字词频密度）作为宏观政策强度核心解释变量，与《中国农村统计年鉴》省级面板或 CFPS/CRRS 农户微观数据按 `year` 合并，构建交互项进行连续型 DID 或双向固定效应（TWFE）估计；",
+            "- **稳健性检验**：可将 `*_per_10k` 替换为关注度占比 `*_attn_pct` 或对数词频 `ln(*_freq + 1)` 检验结果稳健性。",
             "",
             "### 2. 政策优化启示",
-            "1. **保持供给型与环境型工具协同，补齐需求型工具短板**：在强化高标准农田、种业攻关等要素供给与耕地红线制度约束的同时，宜进一步丰富价格保险、区域公用品牌营销与产销对接等需求拉动手段，稳定小农户收益预期。",
+            "1. **保持供给型与环境型工具协同，补齐需求型工具短板**：在强化高标准农田、种业攻关等要素供给与耕地红线制度约束的同时，宜进一步丰富价格保险、乡村消费新业态与产销对接等需求拉动手段，稳定小农户种粮增收预期。",
             "2. **强化农业新质生产力与小农户衔接机制**：将智慧农业、数字乡村基建与农业社会化服务托管深度融合，降低小农户采纳数字化与绿色低碳生产技术的边际成本。",
             "",
         ]

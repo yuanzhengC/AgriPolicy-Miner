@@ -30,3 +30,5 @@ desktop.ini
 # Streamlit / local caches
 .streamlit/secrets.toml
 *.log
+data/cache/*.json
+

@@ -1,7 +1,8 @@
-"""涉农政策文本读取、年份提取、自定义词典分词与条款切分模块。"""
+"""涉农政策文本读取、年份提取、自定义词典分词与公文智能条款切分模块。"""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
 from pathlib import Path
@@ -19,7 +20,15 @@ DEFAULT_SAMPLE_DIR = BASE_DIR / "data" / "sample_policies"
 _DICT_INITIALIZED = False
 _CHINESE_WORD_RE = re.compile(r"^[\u4e00-\u9fff]+$")
 _YEAR_RE = re.compile(r"(19\d{2}|20\d{2})")
-_CLAUSE_SPLIT_RE = re.compile(r"[。；！？\r\n]+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[。；！？])")
+
+# 公文非实质性条款（标题、落款、电头、纯一级标题、套话结尾）识别正则
+_DATELINE_RE = re.compile(r"^新华社.{0,12}日电$")
+_DATE_LINE_RE = re.compile(r"^[（(]\d{4}年\d{1,2}月\d{1,2}日[）)]$")
+_MAJOR_HEADER_RE = re.compile(r"^[一二三四五六七八九十]+、")
+_SUB_ITEM_RE = re.compile(r"^[（(][一二三四五六七八九十百]+[）)]")
+_DOC_TITLE_RE = re.compile(r"^中共中央\s*国务院关于.+的意见")
+_CLOSING_SLOGAN_RE = re.compile(r"^(让我们|我们要)(更加)?紧密(地)?团结在以.+为核心的党中央周围")
 
 
 def load_word_list(file_path: Path) -> List[str]:
@@ -32,7 +41,6 @@ def load_word_list(file_path: Path) -> List[str]:
             word = line.strip()
             if not word or word.startswith("#"):
                 continue
-            # 仅取第一列词条，兼容带词频/词性的词典行
             token = word.split()[0]
             if token:
                 words.append(token)
@@ -150,18 +158,103 @@ def tokenize_text(
     return cleaned_tokens
 
 
-def split_clauses(text: str, min_len: int = 18) -> List[str]:
-    """将政策全文按句号、分号与换行切分为独立可编码条款。"""
+def _is_non_substantive_line(line: str, min_len: int) -> bool:
+    """判断是否为纯标题、发文日期、电头或过短过渡句。"""
+    if len(line) < min_len:
+        return True
+    if _DATELINE_RE.match(line) or _DATE_LINE_RE.match(line):
+        return True
+    if _DOC_TITLE_RE.match(line) and "。" not in line:
+        return True
+    # 纯一级章节标题（如“一、确保国家粮食安全”），不含句号实质条文
+    if _MAJOR_HEADER_RE.match(line) and "。" not in line and len(line) < 48:
+        return True
+    # 仅含编号小标题但无正文
+    if _SUB_ITEM_RE.match(line) and len(line) < 28 and line.count("。") <= 1:
+        return True
+    # 末尾号召性套话段落（非具体政策工具）
+    if _CLOSING_SLOGAN_RE.match(line):
+        return True
+    return False
+
+
+def _split_long_paragraph(para: str, max_len: int = 420, min_len: int = 24) -> List[str]:
+    """将超长公文自然段按完整句界切分为适中条款，保留编号前缀。"""
+    if len(para) <= max_len:
+        return [para]
+
+    sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(para) if s.strip()]
+    if len(sentences) <= 1:
+        return [para]
+
+    chunks: List[str] = []
+    buf = ""
+    for sent in sentences:
+        if not buf:
+            buf = sent
+        elif len(buf) + len(sent) <= max_len:
+            buf += sent
+        else:
+            if len(buf) >= min_len:
+                chunks.append(buf)
+            buf = sent
+    if buf:
+        if len(buf) < min_len and chunks:
+            chunks[-1] += buf
+        elif len(buf) >= min_len:
+            chunks.append(buf)
+    return chunks
+
+
+def split_clauses(text: str, min_len: int = 24) -> List[str]:
+    """按公文自然段与条目标号（如“一、”“（一）”）智能提取实质性政策条款。
+
+    自动过滤纯标题、发文日期、电头、号召性结语及过短过渡句；
+    对于不含自然段结构的短文本，自动按句号/分号回退切分。
+    """
+    normalized = text.replace("\r\n", "\n").strip()
+    raw_paras = [re.sub(r"\s+", " ", p).strip() for p in re.split(r"\n+", normalized) if p.strip()]
+
+    # 若文本包含标准公文条目标号（如“（一）”），按自然段为主提取完整政策条目
+    has_official_subitems = sum(1 for p in raw_paras if _SUB_ITEM_RE.match(p)) >= 3
+
     clauses: List[str] = []
-    for seg in _CLAUSE_SPLIT_RE.split(text):
-        cleaned = re.sub(r"\s+", "", seg).strip("、，：:()（） ")
-        if len(cleaned) < min_len:
-            continue
-        # 过滤纯章节标题行（例如“一、确保国家粮食安全”）
-        if re.match(r"^[一二三四五六七八九十]+、", cleaned) and len(cleaned) < 28:
-            continue
-        clauses.append(cleaned)
+    if has_official_subitems:
+        for para in raw_paras:
+            compact = re.sub(r"\s+", "", para)
+            if _is_non_substantive_line(compact, min_len=min_len):
+                continue
+            # 保留完整条目段落；仅当单段极长（>520字）时才按句切分，避免 LLM 截断
+            for chunk in _split_long_paragraph(compact, max_len=520, min_len=min_len):
+                clauses.append(chunk)
+    else:
+        for para in raw_paras:
+            compact = re.sub(r"\s+", "", para)
+            if _is_non_substantive_line(compact, min_len=min_len):
+                continue
+            # 无条目标号的普通政策文本，按句号/分号切分实质句子
+            for seg in re.split(r"[。；！？]+", compact):
+                seg = seg.strip("、，：:()（） ")
+                if not _is_non_substantive_line(seg, min_len=min_len):
+                    clauses.append(seg)
+
     return clauses
+
+
+def select_core_clauses(clauses: List[str], max_count: int = 8) -> List[str]:
+    """快速精选模式：按全文位置均匀抽样代表性核心条款，覆盖前中后全部章节。"""
+    if len(clauses) <= max_count:
+        return list(clauses)
+    if max_count <= 0:
+        return []
+
+    # 优先挑选带正式编号（一）（二）...的实质性政策条目
+    numbered = [c for c in clauses if _SUB_ITEM_RE.match(c)]
+    pool = numbered if len(numbered) >= max_count else clauses
+
+    step = (len(pool) - 1) / max(1, max_count - 1) if max_count > 1 else 0
+    picked_indices = sorted({int(round(i * step)) for i in range(max_count)})
+    return [pool[idx] for idx in picked_indices if idx < len(pool)]
 
 
 def process_document(
@@ -175,6 +268,7 @@ def process_document(
     tokens = tokenize_text(normalized_text, stopwords=stopwords)
     clauses = split_clauses(normalized_text)
     non_space_chars = len(re.sub(r"\s+", "", normalized_text))
+    content_hash = hashlib.sha256(normalized_text.encode("utf-8")).hexdigest()[:16]
 
     return {
         "filename": filename,
@@ -182,6 +276,7 @@ def process_document(
         "char_count": non_space_chars,
         "token_count": len(tokens),
         "clause_count": len(clauses),
+        "content_hash": content_hash,
         "raw_text": normalized_text,
         "tokens": tokens,
         "clauses": clauses,
@@ -192,7 +287,7 @@ def load_sample_documents(
     sample_dir: Path = DEFAULT_SAMPLE_DIR,
     extra_dict_words: Optional[Iterable[str]] = None,
 ) -> List[Dict[str, Any]]:
-    """一键读取 data/sample_policies/ 下的示例涉农政策文档。"""
+    """一键读取 data/sample_policies/ 下的涉农政策文档（已升级为 2020–2026 真实中央一号文件）。"""
     init_jieba_dict(extra_words=extra_dict_words)
     stopwords = load_stopwords()
     if not sample_dir.exists():

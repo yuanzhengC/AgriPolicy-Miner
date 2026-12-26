@@ -1,17 +1,15 @@
 # AgriPolicy Miner 项目交接文档（HANDOFF）
 
-> 最后更新：2026-12-25 ｜ 当前阶段：**阶段一已完成（MVP 可运行并通过端到端验证）**
+> 最后更新：2026-12-26 ｜ 当前阶段：**阶段二已完成（7 年真实中央一号文件 + 四引擎 + 缓存 + Stata .do 导出均验证通过）**
 
 ## 1. 项目简介与当前进度
 **AgriPolicy Miner** 是面向农业经济管理专业的涉农政策文本挖掘与量化分析系统（《AI 在经济管理研究中的应用》课程结课项目）。
 
 已完成事项：
-- [x] 环境核验：`Python 3.14.9`、`Git 2.56.0`，已创建 `.venv` 并安装全部依赖
-- [x] 工程与记录规范：`.gitignore`、`.agents/rules/assignment-tracker.md`、`.agents/workflows/handoff.md`、`docs/ai_interaction_log.md`、`docs/screenshots/`
-- [x] 农经专属 Skills：`agri-policy-coding`（Rothwell & Zegveld 三分法）与 `econ-report-writer`（农经学术报告规范）
-- [x] 数据资产：`data/dicts/agri_dict.txt`（100+ 农经词）、`stopwords.txt`、3 份示例涉农政策（2022–2024）
-- [x] 核心模块与界面：`src/text_processor.py`、`src/quant_analyzer.py`、`src/llm_coder.py`、`src/visualizer.py`、`app.py`
-- [x] 端到端测试：模块测试、Streamlit AppTest（0 异常 0 告警）与本地 8501 端口启动验证通过
+- [x] **阶段一**：环境核验（`Python 3.14.9`、`Git 2.56.0`）、工程记录与 `/handoff` 规范、双农经 Skills、基础 MVP 与首次提交
+- [x] **阶段二·真实语料库**：原 3 份示例文本已备份至 `data/demo_mock/`；已从 `gov.cn` / `mee.gov.cn` / `12371.cn` 采集并核验 **2020—2026 年共 7 份真实中央一号文件全文**（单篇 7,649–11,170 字）至 `data/sample_policies/`
+- [x] **阶段二·四引擎与长文本优化**：支持 **DeepSeek / Gemini / OpenAI (GPT) / 离线规则兜底** + 自定义 Base URL；实现公文编号条款智能切分（全量 229 条 / 精选 56 条）、`st.progress` 进度条、`data/cache/` 本地 JSON 缓存复用、API Key 自动 `.strip()` 与 `401`/余额不足快速熔断
+- [x] **阶段二·农经科研升级**：新增六大维度**每万字词频密度**（`*_per_10k`），Tab 4 展示面板引擎溯源与生成时间，并支持一键下载可直接运行的 **Stata `.do` 脚本**
 
 ## 2. 本地环境与一键启动命令
 在项目根目录 `c:\Users\86150\Desktop\AgriPolicy-Miner` 的 PowerShell 中执行：
@@ -22,24 +20,24 @@
 ```
 
 - 默认本地访问地址：`http://localhost:8501`
-- 如需接入真实大模型（DeepSeek / Gemini）：复制 `.env.example` 为 `.env` 填入密钥（`.env` 已被忽略，严禁提交 Git），或在侧边栏密码框临时输入。不填密钥时可直接用「离线规则兜底」模式演示。
+- 大模型配置：复制 `.env.example` 为 `.env` 填入 `DEEPSEEK_API_KEY` / `GEMINI_API_KEY` / `OPENAI_API_KEY`（`.env` 与 `data/cache/*.json` 均已被 `.gitignore` 忽略），或在侧边栏临时输入（自动去空格、不落盘）；也可在“高级设置”填写任意 OpenAI 兼容自定义 Base URL。
 
 ## 3. 核心目录结构
-- `app.py`：Streamlit 四标签页主界面（概览预处理 / 主题演化 / AI 政策工具编码 / 实证面板导出）
-- `src/text_processor.py`：`.txt`/`.docx`/`.pdf` 读取、4 位年份正则提取、`jieba` 精准分词、条款切分
-- `src/quant_analyzer.py`：六大农经维度词频与关注度占比、Stata 面板构建、Markdown 学术报告生成
-- `src/llm_coder.py`：OpenAI SDK 统一对接 DeepSeek / Gemini + 离线规则兜底 + JSON/API 容错
-- `src/visualizer.py`：Plotly 交互式趋势图/条形图/政策工具堆叠图 + 跨平台中文字体自适应词云
-- `data/dicts/` & `data/sample_policies/`：农经自定义词典、停用词表与示例政策文本
-- `.agents/`：规则文件、`handoff` 工作流与两大农经 Skills
+- `app.py`：Streamlit 四标签页主界面（概览预处理 / 主题演化 / AI 政策工具编码与缓存 / 实证面板与 Stata `.do` 导出）
+- `src/text_processor.py`：`.txt`/`.docx`/`.pdf` 解析、年份提取、`jieba` 精准分词、公文自然段/编号条款切分与均匀抽样
+- `src/quant_analyzer.py`：六大维度词频、**每万字词频密度**、关注度占比、Stata 面板构建、`.do` 脚本与 Markdown 报告生成
+- `src/llm_coder.py`：四引擎统一调用、自定义 Base URL、`data/cache/` 缓存读写、实时进度回调与 401/402 快速熔断
+- `src/visualizer.py`：Plotly 维度趋势图/高频词图/政策工具堆叠图 + 跨平台中文字体自动检测词云
+- `data/sample_policies/`：2020—2026 年 7 份真实中央一号文件全文（原示例备份于 `data/demo_mock/`）
+- `data/cache/`：本地大模型编码结果 JSON 缓存目录（已被 Git 忽略）
 
 ## 4. 已知问题与注意事项
-- **Streamlit 版本兼容**：本机安装版本为 `Streamlit 1.69.0`，已全部采用 `width="stretch"` 替代已弃用的 `use_container_width=True`，后续新增组件请沿用 `width="stretch"`。
-- **词云字体**：当前 Windows 环境自动命中 `C:\windows\Fonts\msyh.ttc`；跨平台迁移若缺失中文字体，界面会优雅提示且不崩溃。
-- **示例数据局限**：目前 `data/sample_policies/` 为 3 份教学演示短文本，正式实证分析前需替换为历年完整中央一号文件（如 2004–2025 年）。
+- **Streamlit 版本兼容**：本机为 `Streamlit 1.69.0`，全项目组件均采用 `width="stretch"`（不再使用已弃用的 `use_container_width=True`）。
+- **API 成本提示**：7 份中央一号文件全量深度模式共 229 条实质条款（约 20 批），首次演示建议先用“快速精选模式”（56 条，约 5 批）验证效果；完成后会自动写入 `data/cache/` 免重复计费。
+- **Stata 绘图中文兼容**：导出的 `.do` 脚本采用 UTF-8 编码，建议在 Stata 16+ 环境中运行以完美显示中文标签与图例。
 
 ## 5. 下一步待办事项（TODO）
-1. 导入真实历年中央一号文件（`.txt` / `.docx` / `.pdf`），校验年份识别、词典覆盖度与六大维度趋势结果；
-2. 配置本地 `.env`（`DEEPSEEK_API_KEY` 或 `GEMINI_API_KEY`），开展真实 LLM 政策工具三分法编码测试并对比离线规则一致性；
-3. 根据实证需求扩展功能（如自定义维度词典编辑、TF-IDF / 政策相似度矩阵、人工抽样复核与 Kappa 检验、导出图表高清图片）；
-4. 截取系统运行界面保存到 `docs/screenshots/`，结合导出的 `.csv`/`.md` 完善结课论文与项目 README。
+1. 使用真实 API Key（DeepSeek / Gemini / OpenAI）对 2020–2026 年中央一号文件执行一次完整 LLM 政策工具编码，并对比离线规则与大模型的编码差异；
+2. 截取系统四大核心页面高清截图保存至 `docs/screenshots/`，用于结课报告与项目展示；
+3. 按需拓展高阶科研功能（如自定义维度词典可视化编辑、政策文本 TF-IDF/余弦相似度矩阵、人工抽样复核与 Cohen's Kappa 一致性检验）；
+4. 编写完整项目 `README.md` 并结合导出的 `.csv` / `.do` / `.md` 撰写课程结课论文。
