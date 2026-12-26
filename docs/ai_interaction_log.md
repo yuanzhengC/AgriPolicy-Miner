@@ -104,3 +104,35 @@
 ### 4. Git Commit 摘要
 - Commit Message: `feat: 支持自定义主题维度与多套政策编码理论框架（三分法/四分法/自定义），全链路动态联动导出`
 - 主要变更：更新 `src/text_processor.py`、`src/quant_analyzer.py`、`src/llm_coder.py`、`src/visualizer.py`、`app.py`、`.agents/skills/agri-policy-coding/SKILL.md` 及交接/日志文档。
+
+---
+
+## 阶段二·农经学术顶刊风格 UI/图表全面美化与一键启动脚本（2026-12-26）
+
+### 1. 真实需求与目标
+- 创建 `.streamlit/config.toml` 配置统一农经学术森绿护眼主题（`#2E6F40` / `#F6F8F6` / `#FFFFFF` / `#1F2D24`）；
+- 在 `app.py` 注入精致且不破坏交互的自定义 CSS：升级深绿渐变 Hero Banner（含主标题、中文学术副标题与 4 枚核心特性徽章）、纯白圆角阴影 + 左侧森绿装饰条 KPI 指标卡片、立体清爽 Tabs 导航栏与层次分明的侧边栏；
+- 将 `src/visualizer.py` 全面升级为 Nature / 经管顶刊级图表：统一低饱和学术色盘、折线图顶部横排图例 + 浅水平虚线网格 + `x unified` 悬浮提示、堆叠柱状图色块居中百分比标签、森绿渐变高频词横向条形图、以及 `1600×900` 高分辨率农经绿金色系中文词云；
+- 在项目根目录提供 `run_app.bat`（Windows）与 `run_app.sh`（macOS/Linux）一键启动脚本方便课程验收；
+- 重启验证全部 4 个标签页与图表渲染无错位、无报错后归档提交。
+
+### 2. 设计与实现方案
+- **主题与界面美化**：
+  - 新增 `.streamlit/config.toml` 定义全局农经森绿与浅米灰白主题；
+  - 更新 `app.py` 注入卡片化 `stMetric`、立体 Tabs 选中态、侧边栏标题层次与图表白底卡片边框，并重构 Hero Banner（含 4 枚磨砂徽章）。
+- **学术期刊级图表升级（`src/visualizer.py`）**：
+  - 定义 `ACADEMIC_PALETTE`（深森绿 `#2E6F40`、青灰蓝 `#3B7A9E`、大地金 `#D4A03E`、陶土橙 `#C86D51`、靛青 `#5C6BC0`、松石绿 `#4DB6AC` 等）与配套 `TOOL_COLOR_MAP`；
+  - 折线图与堆叠柱状图均采用纯白底色、顶部横排无遮挡图例、浅虚线水平网格与中文学术字体栈；堆叠柱状图色块内居中标注白色百分比（`42.5%`）；高频词条形图采用森绿渐变并在柱子右侧标注词频；
+  - 词云升级至 `1600×900`（`dpi=180`），自定义 `_agri_green_gold_color_func()` 呈现沉稳优雅的农经绿金色系。
+- **一键启动脚本**：新增 `run_app.bat`（自动 `chcp 65001`、校验 `.venv`、激活并启动 `streamlit run app.py`）与 `run_app.sh`。
+
+### 3. 实际报错与视觉核验修复过程
+- **自动化验证**：重启 Streamlit 服务后执行 `verify_custom_frameworks.py`（含 `AppTest`），0 运行报错、0 告警。
+- **内置浏览器实机 4 标签页视觉核验发现并修复了 3 处真实排版瑕疵**：
+  1. **侧边栏按钮截断**：原双列 `st.columns(2)` 过窄导致「📂 加载内置一号文件」文字被省略号截断；修复为通栏上下排布按钮，完整显示按钮文本；
+  2. **Tab 1 分词预览横向溢出**：`st.code` 默认单行展示前 80 个词导致横向裁切；修复为显式开启 `wrap_lines=True` 自动换行；
+  3. **Tab 3 学术解读卡片显示原始 `**` 星号**：CommonMark 不解析原生 HTML `<div>` 块内部的 Markdown 加粗语法；新增 `_render_academic_summary_html()` 先做 `html.escape()` 再将 `**...**` 安全转为 `<strong>...</strong>` 与 `<br/>`，复测 `AppTest` 全部通过（0 异常、0 告警）。
+
+### 4. Git Commit 摘要
+- Commit Message: `style: 升级农经学术顶刊风格 UI 与高分辨率图表，新增一键启动脚本并修复 3 处视觉细节`
+- 主要变更：新增 `.streamlit/config.toml`、`run_app.bat`、`run_app.sh`；更新 `src/visualizer.py`、`app.py`、`docs/ai_interaction_log.md` 与 `docs/HANDOFF.md`。

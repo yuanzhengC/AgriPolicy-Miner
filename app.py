@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import io
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -58,35 +60,165 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# 轻量农经学术风格界面微调
+# 农经学术顶刊风格精炼 CSS（仅美化视觉层级与卡片质感，不破坏任何交互组件）
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 1.4rem; padding-bottom: 2.2rem; }
-    .hero-banner {
-        background: linear-gradient(135deg, #0F4C3A 0%, #1B6B4A 58%, #2E8B57 100%);
-        color: #FFFFFF;
-        padding: 1.25rem 1.5rem;
-        border-radius: 12px;
-        margin-bottom: 1.1rem;
+    /* 页面整体留白与清晰排版 */
+    .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 2.6rem;
+        max-width: 1360px;
     }
-    .hero-banner h1 { margin: 0; font-size: 1.65rem; font-weight: 700; letter-spacing: 0.3px; }
-    .hero-banner p { margin: 0.35rem 0 0; font-size: 0.95rem; opacity: 0.92; }
+
+    /* 顶部高级学术 Hero Banner */
+    .hero-banner {
+        background: linear-gradient(135deg, #1A432E 0%, #2E6F40 58%, #3C8050 100%);
+        color: #FFFFFF;
+        padding: 1.65rem 2rem;
+        border-radius: 14px;
+        margin-bottom: 1.4rem;
+        box-shadow: 0 8px 24px rgba(26, 67, 46, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .hero-banner h1 {
+        margin: 0;
+        font-size: 1.9rem;
+        font-weight: 750;
+        letter-spacing: 0.4px;
+        line-height: 1.25;
+        color: #FFFFFF;
+    }
+    .hero-subtitle {
+        margin: 0.42rem 0 0.95rem 0;
+        font-size: 1.02rem;
+        color: rgba(255, 255, 255, 0.92);
+        font-weight: 400;
+        letter-spacing: 0.3px;
+    }
+    .hero-badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+    }
+    .hero-badge {
+        display: inline-block;
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        color: #F4FAF5;
+        padding: 0.24rem 0.72rem;
+        border-radius: 999px;
+        font-size: 0.82rem;
+        font-weight: 500;
+        backdrop-filter: blur(4px);
+    }
+
+    /* KPI 指标卡片化：纯白圆角 + 柔和阴影 + 左侧森绿装饰条 */
+    div[data-testid="stMetric"] {
+        background-color: #FFFFFF;
+        border: 1px solid #E3EAE4;
+        border-left: 4px solid #2E6F40;
+        border-radius: 10px;
+        padding: 0.95rem 1.15rem;
+        box-shadow: 0 2px 10px rgba(31, 45, 36, 0.05);
+        transition: box-shadow 0.2s ease, transform 0.2s ease;
+    }
+    div[data-testid="stMetric"]:hover {
+        box-shadow: 0 5px 16px rgba(46, 111, 64, 0.10);
+    }
+    div[data-testid="stMetricLabel"] {
+        color: #4D6153 !important;
+        font-size: 0.88rem !important;
+        font-weight: 600 !important;
+    }
+    div[data-testid="stMetricValue"] {
+        color: #1F2D24 !important;
+        font-weight: 700 !important;
+    }
+
+    /* 导航标签栏（Tabs）立体清爽选中态 */
+    div[data-baseweb="tab-list"] {
+        gap: 0.5rem;
+        background-color: #EBF1EC;
+        padding: 0.38rem 0.45rem;
+        border-radius: 12px;
+        margin-bottom: 1.2rem;
+        border: 1px solid #DCE6DE;
+    }
+    button[data-baseweb="tab"] {
+        border-radius: 8px !important;
+        padding: 0.55rem 1.15rem !important;
+        font-weight: 600 !important;
+        font-size: 0.94rem !important;
+        color: #3E5345 !important;
+        background-color: transparent !important;
+        border: none !important;
+        transition: all 0.18s ease;
+    }
+    button[data-baseweb="tab"]:hover {
+        color: #1F2D24 !important;
+        background-color: rgba(255, 255, 255, 0.55) !important;
+    }
+    button[data-baseweb="tab"][aria-selected="true"] {
+        background-color: #FFFFFF !important;
+        color: #2E6F40 !important;
+        box-shadow: 0 2px 8px rgba(31, 45, 36, 0.08) !important;
+        border-bottom: 2.5px solid #2E6F40 !important;
+    }
+    div[data-baseweb="tab-highlight"] {
+        display: none !important;
+    }
+
+    /* 侧边栏层级与清晰分区 */
+    section[data-testid="stSidebar"] {
+        background-color: #FFFFFF;
+        border-right: 1px solid #E3EAE4;
+    }
+    section[data-testid="stSidebar"] h2 {
+        font-size: 1.12rem !important;
+        color: #1F2D24 !important;
+        padding-bottom: 0.35rem;
+        border-bottom: 2px solid #E6EFE8;
+        margin-bottom: 0.7rem !important;
+    }
+    section[data-testid="stSidebar"] h3 {
+        font-size: 0.96rem !important;
+        color: #2E6F40 !important;
+        font-weight: 700 !important;
+        margin-top: 0.55rem !important;
+        margin-bottom: 0.45rem !important;
+    }
+
+    /* 学术解读卡片与实证元数据溯源栏 */
     .academic-card {
-        background-color: #F6FBF8;
-        border-left: 4px solid #1B6B4A;
-        padding: 1rem 1.2rem;
-        border-radius: 6px;
-        line-height: 1.75;
+        background-color: #FFFFFF;
+        border: 1px solid #DCE8DF;
+        border-left: 4px solid #2E6F40;
+        padding: 1.15rem 1.35rem;
+        border-radius: 10px;
+        line-height: 1.82;
+        color: #1F2D24;
+        box-shadow: 0 2px 10px rgba(31, 45, 36, 0.04);
     }
     .meta-strip {
-        background-color: #F1F5F9;
-        border: 1px solid #CBD5E1;
-        padding: 0.7rem 1rem;
-        border-radius: 8px;
-        margin-bottom: 0.9rem;
+        background-color: #FFFFFF;
+        border: 1px solid #D9E5DC;
+        border-left: 4px solid #3B7A9E;
+        padding: 0.85rem 1.15rem;
+        border-radius: 10px;
+        margin-bottom: 1rem;
         font-size: 0.92rem;
-        line-height: 1.7;
+        line-height: 1.75;
+        box-shadow: 0 2px 8px rgba(31, 45, 36, 0.04);
+    }
+
+    /* 图表纯白期刊卡片容器质感 */
+    div[data-testid="stPlotlyChart"], div[data-testid="stPyplotGlobalUse"] {
+        background-color: #FFFFFF;
+        border: 1px solid #E3EAE4;
+        border-radius: 12px;
+        padding: 0.55rem 0.65rem;
+        box-shadow: 0 2px 10px rgba(31, 45, 36, 0.04);
     }
     </style>
     """,
@@ -138,6 +270,13 @@ def _build_excel_bytes(
     return output.getvalue()
 
 
+def _render_academic_summary_html(summary_text: str) -> str:
+    """将学术解读中的 Markdown 加粗与段落换行安全转为 HTML，避免在 div 卡片内出现原始 ** 星号。"""
+    escaped = html.escape((summary_text or "").strip())
+    bolded = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
+    return bolded.replace("\n\n", "<br/><br/>").replace("\n", "<br/>")
+
+
 def _render_dynamic_metric_grid(metrics: List[tuple[str, str, Optional[str]]]) -> None:
     """按每行最多 4 列自适应渲染任意数量类别的指标卡片。"""
     if not metrics:
@@ -158,12 +297,18 @@ def main() -> None:
     active_dimensions: Dict[str, Dict[str, Any]] = st.session_state["active_dimensions"]
     ensure_dimension_words_loaded(active_dimensions)
 
-    # 顶部标题横幅
+    # 顶部高级学术横幅（Hero Banner）
     st.markdown(
         """
         <div class="hero-banner">
-            <h1>🌾 AgriPolicy Miner · 涉农政策文本挖掘与量化分析系统</h1>
-            <p>面向农业经济管理实证研究：可自定义主题维度 · 多理论框架政策工具 AI 编码与缓存 · 每万字词频密度演化 · Stata 面板与 .do 脚本一键导出</p>
+            <h1>🌾 AgriPolicy Miner</h1>
+            <div class="hero-subtitle">涉农政策文本挖掘与实证量化分析平台 · 面向农业经济管理学术研究</div>
+            <div class="hero-badges">
+                <span class="hero-badge">📜 2020–2026 中央一号文件全文库</span>
+                <span class="hero-badge">🛠️ 自定义主题维度与每万字密度</span>
+                <span class="hero-badge">🧭 多理论政策工具编码（三分法 / 四分法 / 自定义）</span>
+                <span class="hero-badge">📊 Stata 面板与 .do 脚本直出</span>
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -233,9 +378,8 @@ def main() -> None:
             help="建议文件名包含 4 位年份（如 2026_中央一号文件.txt），系统将自动提取年份。",
         )
 
-        col_btn1, col_btn2 = st.columns(2)
-        load_sample_clicked = col_btn1.button("📂 加载内置一号文件", width="stretch", type="primary")
-        clear_clicked = col_btn2.button("🗑️ 清空数据", width="stretch")
+        load_sample_clicked = st.button("📂 加载内置一号文件", width="stretch", type="primary")
+        clear_clicked = st.button("🗑️ 清空当前数据", width="stretch")
 
         if clear_clicked:
             st.session_state["documents"] = []
@@ -365,7 +509,7 @@ def main() -> None:
         prev_col1, prev_col2 = st.columns([1, 1])
         with prev_col1:
             st.markdown("**清洗后分词预览（前 80 个有效词）**")
-            st.code(" / ".join(selected_doc["tokens"][:80]), language=None)
+            st.code(" / ".join(selected_doc["tokens"][:80]), language=None, wrap_lines=True)
         with prev_col2:
             st.markdown(f"**智能提取的公文实质条款（共 {selected_doc['clause_count']} 条，展示前 5 条）**")
             for i, cl in enumerate(selected_doc["clauses"][:5], start=1):
@@ -735,8 +879,9 @@ def main() -> None:
                     st.plotly_chart(fig_tool, width="stretch")
 
                     st.subheader("AI 农经学术解读")
+                    summary_html = _render_academic_summary_html(coding_result["academic_summary"])
                     st.markdown(
-                        f'<div class="academic-card">{coding_result["academic_summary"]}</div>',
+                        f'<div class="academic-card">{summary_html}</div>',
                         unsafe_allow_html=True,
                     )
 
