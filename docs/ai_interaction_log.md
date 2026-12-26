@@ -214,3 +214,25 @@
 ### 4. Git Commit 摘要
 - Commit Message: `feat: 新增“其他 OpenAI 兼容模型（自定义）”第 5 种引擎模式并同步更新 README`
 - 主要变更：更新 `src/llm_coder.py`、`app.py`、`README.md`、`docs/ai_interaction_log.md` 与 `docs/HANDOFF.md`。
+
+---
+
+## 阶段三·公网并发隐私隔离、正式演示链接更新与双 AI 记录完善（2026-12-26）
+
+### 1. 真实需求与目标
+- 强化公网多用户并发隐私隔离：确保仅对内置 2020—2026 年中央一号文件读写公共磁盘 `data/cache/`，用户自行上传的私有文档仅在各自 `st.session_state` 独立会话内存中缓存，绝不落盘；
+- 将正式公网在线网址 `https://agripolicy-miner-kpsvbfd5dwqncssdvgkzcd.streamlit.app/` 写入 `README.md` 顶部（附免费版休眠约 20 秒唤醒提示与多用户并发隐私说明）；
+- 在 `.gitignore` 新增忽略 `submission/` 目录，防止含个人学号姓名的最终提交包被误推至公开 GitHub；
+- 完善 `docs/architect_ai_log.md`，准确记录规划决策层（Google AI Studio · Gemini Neon 模型）与工程执行层（Google Antigravity · Gemini Neon 模型）的双 AI 协同平台与模型信息，提交并推送至 GitHub。
+
+### 2. 设计与实现方案
+- **`app.py` 并发隐私隔离**：引入 `st.session_state["is_builtin_corpus"]` 状态标识；内置 7 份一号文件加载时设为 `True`（允许复用/写入 `data/cache/`），用户上传文件时自动设为 `False`（禁用公共磁盘缓存读写，所有结果与 API Key 严格局限于当前用户会话内存，并给出清晰隐私提示）；
+- **`README.md` 与 `.gitignore`**：顶部替换正式公网 URL 与唤醒/并发说明，`.gitignore` 增加 `submission/` 忽略规则；
+- **`docs/architect_ai_log.md`**：补充双 AI 协同平台与模型准确信息（Google AI Studio / Gemini Neon + Google Antigravity / Gemini Neon + 五模式内置线上引擎）。
+
+### 3. 实际报错与修复过程
+- 执行 `AppTest` 自动化验证及隐私隔离逻辑核查，确认初始自动加载与上传隔离逻辑运行正常（0 异常、0 告警），且 `git check-ignore submission/` 生效；本轮未发生运行报错。
+
+### 4. Git Commit 摘要
+- Commit Message: `chore: enforce multi-user cache privacy isolation, update live URL and AI logs`
+- 主要变更：更新 `app.py`、`README.md`、`.gitignore`、`docs/architect_ai_log.md`、`docs/ai_interaction_log.md` 与 `docs/HANDOFF.md`。

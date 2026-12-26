@@ -31,4 +31,8 @@ desktop.ini
 .streamlit/secrets.toml
 *.log
 
+# Local personal submission package (must never be pushed to public GitHub)
+submission/
+
+
 

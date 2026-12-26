@@ -230,6 +230,7 @@ def _init_session_state() -> None:
     defaults: Dict[str, Any] = {
         "documents": [],
         "auto_loaded_once": False,
+        "is_builtin_corpus": False,
         "data_source_label": "尚未加载数据",
         "coding_result": None,
         "coding_cache_key": None,
@@ -307,6 +308,7 @@ def main() -> None:
         )
         if default_docs:
             st.session_state["documents"] = default_docs
+            st.session_state["is_builtin_corpus"] = True
             years_loaded = [d["year"] for d in default_docs if d.get("year") is not None]
             span_txt = f"{min(years_loaded)}–{max(years_loaded)}" if years_loaded else ""
             st.session_state["data_source_label"] = f"内置真实中央一号文件（{span_txt}，共 {len(default_docs)} 份）"
@@ -435,6 +437,7 @@ def main() -> None:
 
         if clear_clicked:
             st.session_state["documents"] = []
+            st.session_state["is_builtin_corpus"] = False
             st.session_state["coding_result"] = None
             st.session_state["coding_cache_key"] = None
             st.session_state["data_source_label"] = "尚未加载数据"
@@ -446,6 +449,7 @@ def main() -> None:
             )
             if sample_docs:
                 st.session_state["documents"] = sample_docs
+                st.session_state["is_builtin_corpus"] = True
                 st.session_state["coding_result"] = None
                 st.session_state["coding_cache_key"] = None
                 years_loaded = [d["year"] for d in sample_docs if d.get("year") is not None]
@@ -469,18 +473,19 @@ def main() -> None:
                 parsed_docs.sort(key=lambda d: (d["year"] is None, d["year"] or 9999, d["filename"]))
                 new_sig = [(d["filename"], d["char_count"]) for d in parsed_docs]
                 old_sig = [(d["filename"], d["char_count"]) for d in st.session_state["documents"]]
-                if new_sig != old_sig:
+                if new_sig != old_sig or st.session_state.get("is_builtin_corpus", False):
                     st.session_state["coding_result"] = None
                     st.session_state["coding_cache_key"] = None
                 st.session_state["documents"] = parsed_docs
-                st.session_state["data_source_label"] = f"用户上传政策（{len(parsed_docs)} 份）"
+                st.session_state["is_builtin_corpus"] = False
+                st.session_state["data_source_label"] = f"用户上传政策（{len(parsed_docs)} 份 · 独立会话隐私模式）"
             for err in errors:
                 st.error(f"文件解析失败 — {err}")
 
         st.divider()
         st.caption(f"当前数据源：{st.session_state['data_source_label']}")
         st.caption(f"当前主题维度数：{len(active_dimensions)} 个")
-        st.caption("数据安全提示：本地编码缓存仅保存公开政策条款分类结果，绝不落盘你的 API Key。")
+        st.caption("🔒 隐私隔离：仅内置中央一号文件读写公共缓存 `data/cache/`；用户私有上传文档与 API Key 仅存于各自会话内存，绝不落盘。")
 
     # ==================== 主区域 ====================
     docs: List[Dict[str, Any]] = st.session_state["documents"]
@@ -810,6 +815,7 @@ def main() -> None:
         if active_framework is None:
             st.error("当前自定义编码框架缺少足够的有效类别（至少需要 2 个），请完善上方表格后再开始编码。")
         else:
+            allow_disk_cache = bool(st.session_state.get("is_builtin_corpus", False))
             cache_key = build_cache_key(
                 docs=docs,
                 engine=engine,
@@ -819,7 +825,11 @@ def main() -> None:
                 max_clauses_per_doc=max_clauses_per_doc,
                 framework=active_framework,
             )
-            cached_hit = load_cached_coding_result(cache_key)
+            # 并发隐私保护：仅内置公共中央一号文件读写磁盘 data/cache/，用户私有上传文件严格隔离在各自 session_state 内存中
+            cached_hit = load_cached_coding_result(cache_key) if allow_disk_cache else None
+
+            if not allow_disk_cache:
+                st.caption("🔒 当前为用户私有上传文档，编码结果仅缓存在当前浏览器独立会话内存中（不写入公共磁盘缓存），保障公网多用户并发隐私隔离。")
 
             # 若用户切换了编码理论框架，自动切换为对应缓存或清空旧框架结果，杜绝跨框架错位显示
             current_res = st.session_state.get("coding_result")
@@ -843,12 +853,12 @@ def main() -> None:
             force_recoding = btn_c2.button(
                 "🔄 重新强制编码",
                 width="stretch",
-                help="忽略 data/cache/ 中当前框架对应的本地缓存，重新调用当前模型执行编码。",
+                help="忽略缓存，重新调用当前模型执行编码。",
             )
             with btn_c3:
                 if cached_hit is not None:
                     st.caption(
-                        f"💾 已命中【{active_framework['name']}】本地缓存（{cached_hit.get('generated_at', '')}），点击“开始编码”将秒级复用。"
+                        f"💾 已命中【{active_framework['name']}】内置语料缓存（{cached_hit.get('generated_at', '')}），点击“开始编码”将秒级复用。"
                     )
                 else:
                     st.caption(f"当前框架：**{active_framework['name']}** ｜ 引擎：**{engine}** (`{model_name}`)")
@@ -857,7 +867,7 @@ def main() -> None:
                 if run_coding and not force_recoding and cached_hit is not None:
                     st.session_state["coding_result"] = cached_hit
                     st.session_state["coding_cache_key"] = cache_key
-                    st.success(f"✅ 已复用【{active_framework['name']}】本地缓存结果（原生成时间：{cached_hit.get('generated_at', '')}），未重复扣费！")
+                    st.success(f"✅ 已复用【{active_framework['name']}】内置语料缓存（原生成时间：{cached_hit.get('generated_at', '')}），未重复扣费！")
                 else:
                     progress_bar = st.progress(0.0)
                     status_box = st.empty()
@@ -879,11 +889,16 @@ def main() -> None:
                     )
                     progress_bar.progress(1.0)
                     if not res.get("aborted"):
-                        saved_path = save_coding_result_to_cache(cache_key, res)
-                        res["cache_file"] = saved_path
-                        status_box.success(
-                            f"已按【{active_framework['name']}】完成 {len(res['df'])} 条条款编码，并写入本地缓存。"
-                        )
+                        if allow_disk_cache:
+                            saved_path = save_coding_result_to_cache(cache_key, res)
+                            res["cache_file"] = saved_path
+                            status_box.success(
+                                f"已按【{active_framework['name']}】完成 {len(res['df'])} 条条款编码，并写入内置语料缓存。"
+                            )
+                        else:
+                            status_box.success(
+                                f"已按【{active_framework['name']}】完成 {len(res['df'])} 条私有文档条款编码（仅存于当前独立会话内存，不写入公共磁盘）。"
+                            )
                     else:
                         status_box.empty()
 

@@ -1,11 +1,12 @@
 # 🌾 AgriPolicy Miner · 涉农政策文本挖掘与实证量化分析平台
 
-[![Streamlit App](https://static.shields.io/badge/Streamlit-Online%20Demo-2E6F40?logo=streamlit)](https://agripolicy-miner.streamlit.app)
+[![Streamlit App](https://static.shields.io/badge/Streamlit-Online%20Demo-2E6F40?logo=streamlit)](https://agripolicy-miner-kpsvbfd5dwqncssdvgkzcd.streamlit.app/)
 [![Python](https://img.shields.io/badge/Python-3.9%2B-3B7A9E?logo=python)](https://www.python.org/)
 
 > 《AI 在经济管理研究中的应用》课程结课项目 —— 面向农业经济管理实证研究的可自定义涉农政策文本挖掘、多理论政策工具 AI 编码与 Stata 面板自动生成平台。
 
-- **公网在线演示地址（Streamlit Community Cloud）**：`https://agripolicy-miner.streamlit.app` *(部署完成后替换为实际公网 URL)*
+- **公网在线演示地址（Streamlit Community Cloud）**：[https://agripolicy-miner-kpsvbfd5dwqncssdvgkzcd.streamlit.app/](https://agripolicy-miner-kpsvbfd5dwqncssdvgkzcd.streamlit.app/)
+  > 提示：云端免费版如长时间无人访问会自动进入休眠状态，点击页面上的唤醒按钮（`Yes, get this app back up!`）等待约 20 秒即可恢复运行；支持多人并发访问，用户私有上传文档与 API Key 仅存于各自浏览器独立会话内存，绝不写入公共磁盘。
 - **GitHub 仓库**：[https://github.com/yuanzhengC/AgriPolicy-Miner](https://github.com/yuanzhengC/AgriPolicy-Miner)
 
 ---
