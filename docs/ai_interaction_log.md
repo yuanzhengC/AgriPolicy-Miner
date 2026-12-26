@@ -188,3 +188,29 @@
 ### 4. Git Commit 摘要
 - Commit Message: `chore: prepare for Streamlit Cloud deployment`
 - 主要变更：新增 `packages.txt`、`README.md`；更新 `.gitignore`、`src/visualizer.py`、`app.py`、`docs/ai_interaction_log.md` 与 `docs/HANDOFF.md`。
+
+---
+
+## 阶段三·全平台模型兼容升级：侧边栏新增第 5 项“其他 OpenAI 兼容模型（自定义）”（2026-12-26）
+
+### 1. 真实需求与目标
+- 将左侧边栏模型引擎从 4 种升级为 5 种：保留 `DeepSeek`、`Gemini`、`OpenAI (GPT)`、`离线规则兜底`，新增第 5 项 **`其他 OpenAI 兼容模型（自定义）`**；
+- 选中第 5 项时直接（非折叠地）显示 `Base URL（接口地址）`、`模型名称（Model）` 与 `API Key` 三个输入框，并附带简洁的常见兼容平台提示（通义千问、Kimi、智谱 GLM、硅基流动、本地 Ollama，且提示本地 Ollama 的 API Key 填 `ollama` 即可）；
+- 确保 `src/llm_coder.py` 对自定义 Base URL（自动去首尾空格及末尾斜杠）与自定义模型名完全兼容，且本地缓存键正常区分不同自定义模型；
+- 同步更新 `README.md`、追加日志、提交并推送至 GitHub `main` 分支。
+
+### 2. 设计与实现方案
+- **`src/llm_coder.py`**：
+  - 在 `ENGINE_CONFIGS` 中新增 `其他 OpenAI 兼容模型（自定义）`；
+  - `build_cache_key()` 针对自定义兼容模型生成独立 `custom_openai_*` 前缀并将 `engine`、`model`、`base_url` 全部纳入 SHA-256 哈希，确保通义千问、GLM、Ollama 等不同自定义模型缓存互不冲突；
+  - `code_policy_clauses()` 对自定义模式下未填写 `Base URL` 或 `模型名称` 做前置校验并输出清晰中文提示；`resolve_api_key()` 正常放行 `ollama` 等非占位符密钥。
+- **`app.py` & `README.md`**：
+  - 侧边栏下拉选项扩展为 5 种，切换引擎时自动重置 `custom_base_url` 防止跨平台误发请求；选中第 5 项时直接平铺显示 3 个输入框及 `st.caption` 平台参考提示；
+  - 同步更新 `README.md` 中的五模式全平台 AI 编码说明。
+
+### 3. 实际报错与修复过程
+- 执行自动化测试与 `Streamlit AppTest` 验证：5 项引擎选项齐全、自定义模式 3 个输入框直接可见、`resolve_base_url` 正确清理首尾空白与末尾斜杠、`ollama` 密钥被接受、3 个不同自定义平台/模型生成 3 个互异缓存键、缺少 Base URL/模型名时安全拦截；本轮未发生运行报错。
+
+### 4. Git Commit 摘要
+- Commit Message: `feat: 新增“其他 OpenAI 兼容模型（自定义）”第 5 种引擎模式并同步更新 README`
+- 主要变更：更新 `src/llm_coder.py`、`app.py`、`README.md`、`docs/ai_interaction_log.md` 与 `docs/HANDOFF.md`。

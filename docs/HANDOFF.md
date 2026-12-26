@@ -7,7 +7,7 @@
 
 已完成事项：
 - [x] **阶段一**：环境核验（`Python 3.14.9`、`Git 2.56.0`）、工程规范、`/handoff` 工作流与基础 MVP
-- [x] **阶段二**：内置 **2020—2026 年共 7 份真实中央一号文件全文**；四引擎（DeepSeek / Gemini / OpenAI GPT / 离线规则兜底）+ 自定义 Base URL + 缓存 + 快速熔断；Tab 2 自定义主题维度（`st.data_editor`）与 Tab 3 多套理论框架（三分法 / 四分法 / 自定义）；农经顶刊级 UI/图表、精准单点折线图 Tooltip 与 `run_app.bat` / `run_app.sh` 一键启动脚本
+- [x] **阶段二**：内置 **2020—2026 年共 7 份真实中央一号文件全文**；五模式全平台引擎（DeepSeek / Gemini / OpenAI GPT / 其他 OpenAI 兼容模型自定义 / 离线规则兜底）+ 自定义 Base URL + 缓存 + 快速熔断；Tab 2 自定义主题维度（`st.data_editor`）与 Tab 3 多套理论框架（三分法 / 四分法 / 自定义）；农经顶刊级 UI/图表、精准单点折线图 Tooltip 与 `run_app.bat` / `run_app.sh` 一键启动脚本
 - [x] **阶段三·云端适配与安全审查**：新增 `packages.txt`（`fonts-wqy-zenhei`）、增强 Linux `/usr/share/fonts/` 递归扫描、`app.py` 首次打开自动加载 7 份一号文件、`.gitignore` 放行不含密钥的 `data/cache/*.json`、全仓安全扫描（0 密钥泄露）并生成完整 `README.md`；切换至 `main` 分支并关联 `https://github.com/yuanzhengC/AgriPolicy-Miner.git`
 
 ## 2. 本地与云端启动方式

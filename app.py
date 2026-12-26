@@ -250,6 +250,7 @@ def _init_session_state() -> None:
 def _sync_default_model() -> None:
     engine = st.session_state["selected_engine"]
     st.session_state["model_name_input"] = ENGINE_CONFIGS[engine]["default_model"] or ""
+    st.session_state["custom_base_url"] = ""
 
 
 def _build_excel_bytes(
@@ -334,23 +335,56 @@ def main() -> None:
         st.subheader("1. AI 编码引擎")
         engine = st.selectbox(
             "选择分析引擎",
-            options=["DeepSeek", "Gemini", "OpenAI (GPT)", "离线规则兜底"],
+            options=[
+                "DeepSeek",
+                "Gemini",
+                "OpenAI (GPT)",
+                "其他 OpenAI 兼容模型（自定义）",
+                "离线规则兜底",
+            ],
             key="selected_engine",
             on_change=_sync_default_model,
-            help="DeepSeek、Gemini 与 OpenAI (GPT) 统一走 OpenAI 兼容协议；不填 API Key 时可用离线规则兜底模式直接演示。",
+            help="DeepSeek、Gemini、OpenAI (GPT) 及任意 OpenAI 兼容平台均统一走 OpenAI SDK；不填 API Key 时可用离线规则兜底模式直接演示。",
         )
 
         is_offline = engine == "离线规则兜底"
-        model_name = st.text_input(
-            "模型名称（可自定义修改）",
-            key="model_name_input",
-            disabled=is_offline,
-            help="DeepSeek 默认 deepseek-chat；Gemini 默认 gemini-2.5-flash；OpenAI 默认 gpt-4o-mini（可改为 gpt-4o、gpt-4.1 等）。",
-        )
-
+        is_custom_openai = engine == "其他 OpenAI 兼容模型（自定义）"
         api_key_input = ""
         custom_base_url = ""
-        if not is_offline:
+
+        if is_custom_openai:
+            custom_base_url = st.text_input(
+                "Base URL（接口地址）",
+                key="custom_base_url",
+                placeholder="如：https://dashscope.aliyuncs.com/compatible-mode/v1",
+                help="填写任意兼容 OpenAI Chat Completions 协议的接口地址（自动去除首尾空白）。",
+            ).strip()
+            model_name = st.text_input(
+                "模型名称（Model）",
+                key="model_name_input",
+                placeholder="如：qwen-plus / moonshot-v1-8k / glm-4-flash / qwen2.5:7b",
+                help="请填写对应平台提供的模型 ID。",
+            ).strip()
+            raw_key = st.text_input(
+                "API Key",
+                type="password",
+                value="",
+                placeholder="请输入对应平台 API Key（本地 Ollama 填 ollama 即可）",
+                help="仅在本次会话内存中使用，绝不落盘或提交到 Git。",
+            )
+            api_key_input = raw_key.strip()
+            st.caption(
+                "💡 通义千问、Kimi、智谱 GLM、硅基流动、本地 Ollama 等 OpenAI 协议平台均兼容；"
+                "本地 Ollama 接口通常为 `http://localhost:11434/v1`，API Key 填 `ollama` 即可。"
+            )
+            if not custom_base_url or not model_name:
+                st.warning("请填写上方 Base URL 与模型名称后再执行在线编码。")
+        elif not is_offline:
+            model_name = st.text_input(
+                "模型名称（可自定义修改）",
+                key="model_name_input",
+                help="DeepSeek 默认 deepseek-chat；Gemini 默认 gemini-2.5-flash；OpenAI 默认 gpt-4o-mini（可改为 gpt-4o、gpt-4.1 等）。",
+            ).strip()
             env_detected = has_env_api_key(engine)
             raw_key = st.text_input(
                 f"{engine} API Key",
@@ -379,6 +413,11 @@ def main() -> None:
                 effective_url = resolve_base_url(engine, custom_base_url) or default_url
                 st.caption(f"当前生效接口：`{effective_url}`")
         else:
+            model_name = st.text_input(
+                "模型名称",
+                key="model_name_input",
+                disabled=True,
+            ).strip()
             st.info("当前为【离线规则兜底模式】，无需 API Key 即可对任意理论框架或自定义框架演示编码。")
 
         st.divider()

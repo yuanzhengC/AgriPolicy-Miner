@@ -44,6 +44,11 @@ ENGINE_CONFIGS: Dict[str, Dict[str, Optional[str]]] = {
         "default_model": "gpt-4o-mini",
         "env_key": "OPENAI_API_KEY",
     },
+    "其他 OpenAI 兼容模型（自定义）": {
+        "base_url": "",
+        "default_model": "",
+        "env_key": "CUSTOM_OPENAI_API_KEY",
+    },
     "离线规则兜底": {
         "base_url": None,
         "default_model": "offline-rule-v1",
@@ -409,7 +414,10 @@ def build_cache_key(
         "framework_hash": fw_hash,
     }
     digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-    safe_engine = re.sub(r"[^a-zA-Z0-9]+", "_", engine).strip("_").lower() or "engine"
+    if engine == "其他 OpenAI 兼容模型（自定义）":
+        safe_engine = "custom_openai"
+    else:
+        safe_engine = re.sub(r"[^a-zA-Z0-9]+", "_", engine).strip("_").lower() or "engine"
     safe_fw = re.sub(r"[^a-zA-Z0-9]+", "_", active_fw.get("framework_id", "fw")).strip("_").lower() or "fw"
     return f"{safe_engine}_{safe_fw}_{mode}_{digest[:16]}"
 
@@ -777,7 +785,32 @@ def code_policy_clauses(
     cfg = ENGINE_CONFIGS[engine]
     resolved_key = resolve_api_key(engine, api_key)
     chosen_model = (model_name or cfg["default_model"] or "").strip()
-    effective_base_url = resolve_base_url(engine, custom_base_url) or ""
+    effective_base_url = (resolve_base_url(engine, custom_base_url) or "").strip()
+
+    if engine == "其他 OpenAI 兼容模型（自定义）":
+        missing_fields: List[str] = []
+        if not effective_base_url:
+            missing_fields.append("Base URL（接口地址）")
+        if not chosen_model:
+            missing_fields.append("模型名称（Model）")
+        if missing_fields:
+            return {
+                "df": pd.DataFrame(
+                    columns=["条款编号", "年份", "来源文件", "政策条款", "工具大类", "子工具", "置信度", "编码依据"]
+                ),
+                "academic_summary": "",
+                "engine_used": f"{engine} ({chosen_model or '未填写模型'})",
+                "framework_name": active_fw["name"],
+                "framework_categories": fw_cats_meta,
+                "framework_hash": fw_hash,
+                "generated_at": now_str,
+                "coding_mode": coding_mode,
+                "fallback_used": False,
+                "warning": None,
+                "fatal_error": f"使用【其他 OpenAI 兼容模型（自定义）】前，请先在左侧边栏填写：{'、'.join(missing_fields)}。",
+                "aborted": True,
+                "from_cache": False,
+            }
 
     if not resolved_key:
         offline_res = offline_code_clauses(
