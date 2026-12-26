@@ -136,3 +136,25 @@
 ### 4. Git Commit 摘要
 - Commit Message: `style: 升级农经学术顶刊风格 UI 与高分辨率图表，新增一键启动脚本并修复 3 处视觉细节`
 - 主要变更：新增 `.streamlit/config.toml`、`run_app.bat`、`run_app.sh`；更新 `src/visualizer.py`、`app.py`、`docs/ai_interaction_log.md` 与 `docs/HANDOFF.md`。
+
+---
+
+## 阶段二·可视化交互微调：年度趋势折线图精准单点 Tooltip 优化（2026-12-26）
+
+### 1. 真实需求与目标
+- 将 `src/visualizer.py` 中年度趋势折线图的 `hovermode` 从 `"x unified"` 改为 `"closest"`，避免多条曲线悬浮框堆叠过长，实现悬停于哪个数据点即精准展示该点信息；
+- 为每条折线配置简洁美观的 `hovertemplate`（展示维度名称、年份、具体数值及单位，末尾加 `<extra></extra>` 消除多余副标题框），并将折点 `marker.size` 调整为 `8`；
+- 重启验证后记录日志、更新交接文档并提交 Git。
+
+### 2. 设计与实现方案
+- 修改 `src/visualizer.py` 中的 `plot_dimension_trends()`：
+  - 将 `hovermode` 设为 `"closest"`；
+  - 按纵轴指标自动匹配展示单位（`每万字词频密度` → `次/万字`，`关注度占比(%)` / `维度内部占比(%)` → `%`，`词频` → `次`），通过 `hovertemplate="<b>%{fullData.name}</b><br>年份：%{x}<br>{metric_col}：{val_fmt}<extra></extra>"` 精准渲染单点提示并隐藏默认副标题框；
+  - 将折点标记设为 `marker=dict(size=8, line=dict(width=1.5, color="#FFFFFF"))`。
+
+### 3. 实际报错与修复过程
+- 针对 4 种纵轴指标逐一校验生成图的 `hovermode`、`marker.size` 与 `hovertemplate` 均符合预期，重启 `streamlit run app.py` 监听 `http://localhost:8501` 正常；本轮未发生运行报错。
+
+### 4. Git Commit 摘要
+- Commit Message: `style: 优化年度趋势折线图单点精准悬浮提示与数据点大小`
+- 主要变更：更新 `src/visualizer.py`、`docs/ai_interaction_log.md` 与 `docs/HANDOFF.md`。

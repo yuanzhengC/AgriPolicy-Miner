@@ -25,7 +25,7 @@
 - `src/text_processor.py`：`.txt`/`.docx`/`.pdf` 解析、年份提取、公文条款切分与 `retokenize_documents()` 动态重分词
 - `src/quant_analyzer.py`：动态维度每万字词频密度/占比、动态变量字典、Stata 面板与 `.do` 脚本及 Markdown 报告生成
 - `src/llm_coder.py`：三模式理论框架（三分法/四分法/自定义）、动态 Prompt、框架哈希缓存隔离、四引擎与动态离线兜底
-- `src/visualizer.py`：低饱和学术色盘 Plotly 图表（顶部横排图例、堆叠图居中百分比）+ `1600×900` 绿金高分辨率词云
+- `src/visualizer.py`：低饱和学术色盘 Plotly 图表（顶部横排图例、单点精准 `closest` 悬浮提示、堆叠图居中百分比）+ `1600×900` 绿金高分辨率词云
 - `data/sample_policies/`：2020—2026 年 7 份真实中央一号文件全文（`data/demo_mock/` 备份示例；`data/cache/` 本地缓存）
 
 ## 4. 已知问题与注意事项

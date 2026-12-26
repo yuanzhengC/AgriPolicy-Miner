@@ -116,10 +116,15 @@ def plot_dimension_trends(
     ordered_df = dim_long_df.sort_values(["年份数值", "维度"])
     dim_count = ordered_df["维度"].nunique()
 
-    hover_cols: Dict[str, Any] = {"词频": True}
-    for col in ("每万字词频密度", "关注度占比(%)", "维度内部占比(%)", "六维内部占比(%)"):
-        if col in ordered_df.columns:
-            hover_cols[col] = ":.2f"
+    unit_formats = {
+        "每万字词频密度": "%{y:.2f} 次/万字",
+        "关注度占比(%)": "%{y:.2f}%",
+        "维度内部占比(%)": "%{y:.2f}%",
+        "六维内部占比(%)": "%{y:.2f}%",
+        "词频": "%{y:.0f} 次",
+    }
+    val_fmt = unit_formats.get(metric_col, "%{y:.2f}")
+    hover_tpl = f"<b>%{{fullData.name}}</b><br>年份：%{{x}}<br>{metric_col}：{val_fmt}<extra></extra>"
 
     fig = px.line(
         ordered_df,
@@ -128,12 +133,12 @@ def plot_dimension_trends(
         color="维度",
         markers=True,
         color_discrete_sequence=ACADEMIC_PALETTE,
-        hover_data=hover_cols,
         title=f"主题维度年度演化趋势（共 {dim_count} 个维度｜指标：{metric_col}）",
     )
     fig.update_traces(
         line=dict(width=2.6),
-        marker=dict(size=8.5, line=dict(width=1.5, color="#FFFFFF")),
+        marker=dict(size=8, line=dict(width=1.5, color="#FFFFFF")),
+        hovertemplate=hover_tpl,
     )
     fig.update_layout(
         template="plotly_white",
@@ -174,8 +179,8 @@ def plot_dimension_trends(
             bgcolor="rgba(255,255,255,0)",
             font=dict(size=12, color="#1F2D24"),
         ),
-        hovermode="x unified",
-        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor="#CBD5CE", font=dict(family=JOURNAL_FONT_FAMILY, size=12)),
+        hovermode="closest",
+        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor="#CBD5CE", font=dict(family=JOURNAL_FONT_FAMILY, size=12.5, color="#1F2D24")),
         margin=dict(l=48, r=24, t=102, b=46),
         height=480,
     )
