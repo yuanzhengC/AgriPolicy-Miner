@@ -75,9 +75,10 @@ def _agri_green_gold_color_func(
 
 
 def find_chinese_font() -> Optional[str]:
-    """自动检测 Windows / macOS / Linux 常见中文字体路径，找不到时返回 None。"""
+    """自动检测 Windows / macOS / Linux 常见中文字体路径，并递归扫描 Linux /usr/share/fonts/ 目录。"""
     windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
     candidate_paths: List[Path] = [
+        # Windows 常见中文字体
         windir / "Fonts" / "msyh.ttc",
         windir / "Fonts" / "msyh.ttf",
         windir / "Fonts" / "msyhbd.ttc",
@@ -85,21 +86,57 @@ def find_chinese_font() -> Optional[str]:
         windir / "Fonts" / "simsun.ttc",
         windir / "Fonts" / "STZHONGS.TTF",
         windir / "Fonts" / "Deng.ttf",
+        # macOS 常见中文字体
         Path("/System/Library/Fonts/PingFang.ttc"),
         Path("/System/Library/Fonts/STHeiti Medium.ttc"),
         Path("/System/Library/Fonts/STHeiti Light.ttc"),
         Path("/Library/Fonts/Songti.ttc"),
         Path("/System/Library/Fonts/Hiragino Sans GB.ttc"),
+        # Linux / Streamlit Community Cloud 常见中文字体（含 packages.txt 安装的 fonts-wqy-zenhei）
+        Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+        Path("/usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc"),
+        Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
         Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
-        Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
-        Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
+        Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
         Path("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"),
     ]
 
     for font_path in candidate_paths:
         if font_path.exists() and font_path.is_file():
             return str(font_path)
+
+    # 兜底：递归扫描 Linux 系统字体目录，匹配 wqy-zenhei / NotoSansCJK / SourceHan 等中文字体
+    preferred_tokens = (
+        "wqy-zenhei",
+        "wqy-microhei",
+        "notosanscjk",
+        "notoserifcjk",
+        "sourcehansans",
+        "droidsansfallback",
+        "simhei",
+        "msyh",
+    )
+    font_exts = {".ttc", ".ttf", ".otf"}
+    for root_dir in (Path("/usr/share/fonts"), Path("/usr/local/share/fonts")):
+        if not root_dir.exists():
+            continue
+        matched_paths: List[Tuple[int, Path]] = []
+        try:
+            for p in root_dir.rglob("*"):
+                if not p.is_file() or p.suffix.lower() not in font_exts:
+                    continue
+                lower_name = p.name.lower()
+                for prio, token in enumerate(preferred_tokens):
+                    if token in lower_name:
+                        matched_paths.append((prio, p))
+                        break
+        except OSError:
+            continue
+        if matched_paths:
+            matched_paths.sort(key=lambda item: (item[0], str(item[1])))
+            return str(matched_paths[0][1])
+
     return None
 
 

@@ -27,8 +27,8 @@ desktop.ini
 *.swp
 *.swo
 
-# Streamlit / local caches
+# Streamlit / local logs (do not ignore safe data/cache/*.json so Streamlit Cloud can reuse demo caches)
 .streamlit/secrets.toml
 *.log
-data/cache/*.json
+
 

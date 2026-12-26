@@ -229,6 +229,7 @@ st.markdown(
 def _init_session_state() -> None:
     defaults: Dict[str, Any] = {
         "documents": [],
+        "auto_loaded_once": False,
         "data_source_label": "尚未加载数据",
         "coding_result": None,
         "coding_cache_key": None,
@@ -296,6 +297,18 @@ def main() -> None:
     _init_session_state()
     active_dimensions: Dict[str, Dict[str, Any]] = st.session_state["active_dimensions"]
     ensure_dimension_words_loaded(active_dimensions)
+
+    # 首次打开自动加载内置 2020–2026 年中央一号文件全文，便于云端演示开箱即看
+    if not st.session_state["auto_loaded_once"] and not st.session_state["documents"]:
+        st.session_state["auto_loaded_once"] = True
+        default_docs = load_sample_documents(
+            extra_dict_words=get_all_dimension_keywords(active_dimensions)
+        )
+        if default_docs:
+            st.session_state["documents"] = default_docs
+            years_loaded = [d["year"] for d in default_docs if d.get("year") is not None]
+            span_txt = f"{min(years_loaded)}–{max(years_loaded)}" if years_loaded else ""
+            st.session_state["data_source_label"] = f"内置真实中央一号文件（{span_txt}，共 {len(default_docs)} 份）"
 
     # 顶部高级学术横幅（Hero Banner）
     st.markdown(
@@ -428,7 +441,7 @@ def main() -> None:
         st.divider()
         st.caption(f"当前数据源：{st.session_state['data_source_label']}")
         st.caption(f"当前主题维度数：{len(active_dimensions)} 个")
-        st.caption("数据安全提示：本地缓存存于 data/cache/（已被 Git 忽略），绝不落盘你的 API Key。")
+        st.caption("数据安全提示：本地编码缓存仅保存公开政策条款分类结果，绝不落盘你的 API Key。")
 
     # ==================== 主区域 ====================
     docs: List[Dict[str, Any]] = st.session_state["documents"]

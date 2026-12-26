@@ -158,3 +158,33 @@
 ### 4. Git Commit 摘要
 - Commit Message: `style: 优化年度趋势折线图单点精准悬浮提示与数据点大小`
 - 主要变更：更新 `src/visualizer.py`、`docs/ai_interaction_log.md` 与 `docs/HANDOFF.md`。
+
+---
+
+## 阶段三·Streamlit Community Cloud 云端部署适配、安全审查与 GitHub 推送（2026-12-26）
+
+### 1. 真实需求与目标
+- 适配 Streamlit Community Cloud（Linux 云端环境）：新增 `packages.txt`（写入 `fonts-wqy-zenhei`）、增强 `src/visualizer.py` 递归扫描 `/usr/share/fonts/` 中文字体、核查 `requirements.txt` 无 Windows 专属依赖；
+- 修改 `app.py` 使页面首次打开时默认自动加载 2020—2026 年 7 份中央一号文件全文，实现公网演示“开箱即看”；
+- 检查 `data/cache/` 并更新 `.gitignore` 放行不含密钥的 `data/cache/*.json`，便于后续将安全编码缓存随仓库同步至云端免 Key 展示；
+- 执行全仓严格安全扫描（排查 `sk-`、`AIza`、`ghp_` 等敏感凭证）、编写完整 `README.md`、切换默认分支为 `main`、关联 `https://github.com/yuanzhengC/AgriPolicy-Miner.git` 并尝试推送。
+
+### 2. 设计与实现方案
+- **云端 Linux 字体与依赖适配**：
+  - 新增根目录 `packages.txt` 写入 `fonts-wqy-zenhei`；
+  - 更新 `src/visualizer.py` 的 `find_chinese_font()`：在既有路径基础上增加 Linux `wqy-zenhei`/`NotoSansCJK` 常见路径及 `/usr/share/fonts`、`/usr/local/share/fonts` 递归扫描兜底；
+  - 核查 `requirements.txt` 全部 12 项依赖均为跨平台标准库，无 `pywin32` 等 Windows 专属包。
+- **公网开箱即看与缓存放行**：
+  - 更新 `app.py`，通过 `st.session_state["auto_loaded_once"]` 控制首次打开自动加载 `data/sample_policies/` 7 份真实文件（且不影响点击“清空当前数据”后的清空行为）；
+  - 检查 `data/cache/` 当前仅含 `.gitkeep`（无历史遗留 JSON），已从 `.gitignore` 移除 `data/cache/*.json` 以便后续提交安全的 DeepSeek 编码缓存用于云端免 Key 演示。
+- **全仓安全扫描与 README**：
+  - 全仓正则扫描 34 个非忽略文件，确认 `sk-`、`AIza`、`ghp_`、`Bearer` 等敏感凭证命中数为 **0**；通过 `git check-ignore -v` 逐一验证 `.env`、`.venv/`、`__pycache__/`、`*.pyc` 均被正确忽略；
+  - 编写完整项目 `README.md`（含核心功能、一键启动方式、目录结构、公网演示链接占位与 Streamlit Cloud 部署步骤）。
+
+### 3. 实际报错与修复过程
+- 自动化安全扫描与 `Streamlit AppTest` 首次自动加载验证一次性通过（初始渲染即自动呈现 `7 份`、`2020–2026`、`62,896 字`、`16,864 / 229` 及 4 个导出按钮，0 异常、0 告警）。
+- Git 远程推送状态详见提交后终端反馈（如遇身份认证拦截，将由用户完成 GitHub 授权后推送）。
+
+### 4. Git Commit 摘要
+- Commit Message: `chore: prepare for Streamlit Cloud deployment`
+- 主要变更：新增 `packages.txt`、`README.md`；更新 `.gitignore`、`src/visualizer.py`、`app.py`、`docs/ai_interaction_log.md` 与 `docs/HANDOFF.md`。
