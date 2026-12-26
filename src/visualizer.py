@@ -1,10 +1,10 @@
-"""涉农政策量化可视化模块（Plotly 交互式图表 + 跨平台中文字体自适应词云）。"""
+"""涉农政策量化可视化模块（Plotly 动态主题/多框架图表 + 跨平台中文字体自适应词云）。"""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import matplotlib
 import matplotlib.pyplot as plt
@@ -15,20 +15,31 @@ from wordcloud import WordCloud
 
 matplotlib.use("Agg")
 
-# 农经主题学术配色方案
-DIMENSION_COLORS = [
-    "#1B6B4A",  # 深农绿（粮食安全）
-    "#2E9B6E",  # 生态青绿（绿色低碳）
-    "#2563EB",  # 科技蓝（数字乡村）
-    "#D97706",  # 丰收琥珀（新型主体）
-    "#C2410C",  # 乡村暖橙（乡村产业）
-    "#7C3AED",  # 育种紫（农业科技）
+# 农经与公共政策主题学术配色池（支持多达 12 个自定义维度或类别无重复配色）
+ACADEMIC_PALETTE = [
+    "#1B6B4A",  # 深农绿
+    "#2563EB",  # 科技蓝
+    "#D97706",  # 丰收琥珀
+    "#7C3AED",  # 育种紫
+    "#C2410C",  # 乡村暖橙
+    "#0D9488",  # 生态青绿
+    "#DC2626",  # 政策红
+    "#4F46E5",  # 靛蓝
+    "#65A30D",  # 禾苗绿
+    "#0284C7",  # 水利蓝
+    "#9333EA",  # 紫罗兰
+    "#B45309",  # 麦穗褐
 ]
 
+# 经典政策工具类别固定语义配色（自定义类别自动从 ACADEMIC_PALETTE 顺延配色）
 TOOL_COLOR_MAP = {
     "供给型": "#1B6B4A",
     "需求型": "#D97706",
     "环境型": "#2563EB",
+    "命令规制型": "#DC2626",
+    "经济激励型": "#D97706",
+    "能力建设型": "#1B6B4A",
+    "系统变革型": "#7C3AED",
 }
 
 
@@ -36,7 +47,6 @@ def find_chinese_font() -> Optional[str]:
     """自动检测 Windows / macOS / Linux 常见中文字体路径，找不到时返回 None。"""
     windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
     candidate_paths: List[Path] = [
-        # Windows 常见中文字体
         windir / "Fonts" / "msyh.ttc",
         windir / "Fonts" / "msyh.ttf",
         windir / "Fonts" / "msyhbd.ttc",
@@ -44,13 +54,11 @@ def find_chinese_font() -> Optional[str]:
         windir / "Fonts" / "simsun.ttc",
         windir / "Fonts" / "STZHONGS.TTF",
         windir / "Fonts" / "Deng.ttf",
-        # macOS 常见中文字体
         Path("/System/Library/Fonts/PingFang.ttc"),
         Path("/System/Library/Fonts/STHeiti Medium.ttc"),
         Path("/System/Library/Fonts/STHeiti Light.ttc"),
         Path("/Library/Fonts/Songti.ttc"),
         Path("/System/Library/Fonts/Hiragino Sans GB.ttc"),
-        # Linux 常见中文字体
         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
         Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
         Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
@@ -68,20 +76,19 @@ def plot_dimension_trends(
     dim_long_df: pd.DataFrame,
     metric_col: str = "每万字词频密度",
 ) -> go.Figure:
-    """绘制六大农经核心维度年度演化交互式折线图。"""
+    """动态绘制当前启用主题维度的年度演化交互式折线图。"""
     if dim_long_df.empty:
         fig = go.Figure()
         fig.update_layout(title="暂无维度演化数据")
         return fig
 
     ordered_df = dim_long_df.sort_values(["年份数值", "维度"])
-    hover_cols = {
-        "词频": True,
-        "关注度占比(%)": ":.2f",
-        "六维内部占比(%)": ":.2f",
-    }
-    if "每万字词频密度" in ordered_df.columns:
-        hover_cols["每万字词频密度"] = ":.2f"
+    dim_count = ordered_df["维度"].nunique()
+
+    hover_cols: Dict[str, Any] = {"词频": True}
+    for col in ("每万字词频密度", "关注度占比(%)", "维度内部占比(%)", "六维内部占比(%)"):
+        if col in ordered_df.columns:
+            hover_cols[col] = ":.2f"
 
     fig = px.line(
         ordered_df,
@@ -89,19 +96,19 @@ def plot_dimension_trends(
         y=metric_col,
         color="维度",
         markers=True,
-        color_discrete_sequence=DIMENSION_COLORS,
+        color_discrete_sequence=ACADEMIC_PALETTE,
         hover_data=hover_cols,
-        title=f"六大农经核心维度年度演化趋势（指标：{metric_col}）",
+        title=f"主题维度年度演化趋势（共 {dim_count} 个维度｜指标：{metric_col}）",
     )
     fig.update_traces(line=dict(width=2.8), marker=dict(size=8))
     fig.update_layout(
         template="plotly_white",
         xaxis_title="政策年份",
         yaxis_title=metric_col,
-        legend_title_text="农经核心维度",
+        legend_title_text="研究主题维度",
         hovermode="x unified",
         margin=dict(l=40, r=20, t=55, b=40),
-        height=440,
+        height=450,
     )
     return fig
 
@@ -137,8 +144,12 @@ def plot_top_keywords(top_words_df: pd.DataFrame, top_n: int = 20) -> go.Figure:
     return fig
 
 
-def plot_policy_tool_distribution(coded_df: pd.DataFrame) -> go.Figure:
-    """绘制 Rothwell & Zegveld 三类政策工具年度占比堆叠柱状图。"""
+def plot_policy_tool_distribution(
+    coded_df: pd.DataFrame,
+    framework_name: str = "政策工具编码框架",
+    category_order: Optional[List[str]] = None,
+) -> go.Figure:
+    """动态绘制任意政策工具理论框架（三分法/四分法/自定义框架）的年度占比堆叠柱状图。"""
     if coded_df.empty:
         fig = go.Figure()
         fig.update_layout(title="暂无政策工具编码数据")
@@ -154,9 +165,22 @@ def plot_policy_tool_distribution(coded_df: pd.DataFrame) -> go.Figure:
     totals = grouped.groupby("年份标签")["条款数"].transform("sum")
     grouped["占比(%)"] = (grouped["条款数"] / totals * 100).round(2)
 
-    # 保证年份顺序与三大类图例顺序一致
     year_order = sorted(grouped["年份标签"].unique())
-    tool_order = ["供给型", "需求型", "环境型"]
+    observed_cats = list(grouped["工具大类"].dropna().unique())
+    if category_order:
+        tool_order = list(dict.fromkeys(list(category_order) + observed_cats))
+    else:
+        tool_order = observed_cats
+
+    # 为所有类别动态分配语义配色（预设类别用固定色，自定义类别从学术色盘顺延）
+    dynamic_color_map: Dict[str, str] = {}
+    palette_idx = 0
+    for cat in tool_order:
+        if cat in TOOL_COLOR_MAP:
+            dynamic_color_map[cat] = TOOL_COLOR_MAP[cat]
+        else:
+            dynamic_color_map[cat] = ACADEMIC_PALETTE[palette_idx % len(ACADEMIC_PALETTE)]
+            palette_idx += 1
 
     fig = px.bar(
         grouped,
@@ -166,9 +190,9 @@ def plot_policy_tool_distribution(coded_df: pd.DataFrame) -> go.Figure:
         barmode="stack",
         text=grouped["占比(%)"].map(lambda v: f"{v:.1f}%" if v >= 6 else ""),
         category_orders={"年份标签": year_order, "工具大类": tool_order},
-        color_discrete_map=TOOL_COLOR_MAP,
+        color_discrete_map=dynamic_color_map,
         hover_data={"条款数": True, "占比(%)": ":.2f"},
-        title="Rothwell & Zegveld 政策工具三分法年度结构占比（%）",
+        title=f"{framework_name} 年度结构占比（%）",
     )
     fig.update_traces(textposition="inside", insidetextanchor="middle")
     fig.update_layout(
@@ -176,9 +200,9 @@ def plot_policy_tool_distribution(coded_df: pd.DataFrame) -> go.Figure:
         xaxis_title="政策年份",
         yaxis_title="工具占比（%）",
         yaxis=dict(range=[0, 102]),
-        legend_title_text="政策工具大类",
+        legend_title_text="政策工具类别",
         margin=dict(l=40, r=20, t=55, b=40),
-        height=420,
+        height=430,
     )
     return fig
 

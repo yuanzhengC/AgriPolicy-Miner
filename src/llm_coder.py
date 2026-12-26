@@ -1,14 +1,15 @@
-"""基于 OpenAI 兼容协议对接 DeepSeek / Gemini / OpenAI (GPT) 与离线规则兜底的涉农政策工具编码模块。
+"""多理论框架、多引擎（DeepSeek / Gemini / OpenAI GPT / 离线规则兜底）涉农政策工具编码模块。
 
-第二阶段增强：
-- 新增 OpenAI (GPT) 引擎（默认 gpt-4o-mini）与自定义 Base URL 支持；
-- 支持快速精选模式与全量深度模式条款抽取；
-- 内置 data/cache/ 本地 JSON 缓存复用，避免重复调用扣费；
-- 支持实时进度回调（st.progress）与 401/余额不足快速失败拦截。
+支持：
+- Rothwell & Zegveld 政策工具三分法（默认）；
+- McDonnell & Elmore 政策工具四分法；
+- 研究者完全自定义的编码框架（动态 Prompt 拼装、动态离线关键词匹配、动态缓存哈希隔离）；
+- 自定义 Base URL、实时进度回调、401/余额不足快速熔断与 data/cache/ 本地缓存复用。
 """
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -24,8 +25,9 @@ from openai import OpenAI
 from src.text_processor import BASE_DIR, select_core_clauses
 
 CACHE_DIR = BASE_DIR / "data" / "cache"
+_KW_SPLIT_RE = re.compile(r"[,，、;；\n]+")
 
-# 支持的模型引擎配置（均统一走 OpenAI 兼容 SDK）
+# 支持的模型引擎配置（统一走 OpenAI 兼容 SDK）
 ENGINE_CONFIGS: Dict[str, Dict[str, Optional[str]]] = {
     "DeepSeek": {
         "base_url": "https://api.deepseek.com",
@@ -49,152 +51,260 @@ ENGINE_CONFIGS: Dict[str, Dict[str, Optional[str]]] = {
     },
 }
 
-VALID_TOOL_TYPES = ("供给型", "需求型", "环境型")
+# 内置经典公共政策工具编码理论框架 + 自定义模板初始样例
+PRESET_FRAMEWORKS: Dict[str, Dict[str, Any]] = {
+    "Rothwell & Zegveld 政策工具三分法": {
+        "framework_id": "rothwell_zegveld",
+        "name": "Rothwell & Zegveld 政策工具三分法",
+        "description": (
+            "Rothwell & Zegveld (1985) 经典政策工具三分法：从政策作用方向划分为“供给推力、需求拉力、环境引导”三大类，"
+            "是中国农业经济与公共政策文本量化研究中最常用的经典分析框架。"
+        ),
+        "categories": [
+            {
+                "name": "供给型",
+                "code": "tool_supply",
+                "description": "政府通过直接提供资金、技术、人才、基础设施、公共服务与生产要素等“推力”，改善农业生产条件与供给能力。",
+                "keywords": [
+                    "高标准农田", "农田水利", "灌区", "种业振兴", "生物育种", "基因编辑", "分子育种",
+                    "关键核心技术", "农业新质生产力", "农业科技", "农机", "智慧农业", "数字农田",
+                    "设施农业", "物联网", "大数据", "人工智能", "北斗导航", "无人机", "社会化服务",
+                    "生产托管", "科技小院", "科技特派员", "农技推广", "高素质农民", "乡村人才",
+                    "盐碱地", "黑土地", "单产提升", "粮食产能", "以工代赈", "数字乡村", "基础设施",
+                    "公共服务", "财政投入", "防灾减灾",
+                ],
+            },
+            {
+                "name": "需求型",
+                "code": "tool_demand",
+                "description": "政府通过拉动市场需求、稳定农产品价格与收益预期、开拓流通与消费市场等“拉力”，降低经营风险并引导生产行为。",
+                "keywords": [
+                    "最低收购价", "生产者补贴", "稻谷补贴", "购置与应用补贴", "农业保险", "完全成本保险",
+                    "种植收入保险", "保险+期货", "保险加期货", "农村电商", "数商兴农", "直播带货",
+                    "产销对接", "区域公用品牌", "地理标志", "消费帮扶", "乡村消费", "消费需求",
+                    "冷链物流", "农村物流", "乡村旅游", "休闲农业", "农文旅", "农产品贸易",
+                    "收益预期", "保供稳价", "出村进城", "农民增收", "务工就业",
+                ],
+            },
+            {
+                "name": "环境型",
+                "code": "tool_env",
+                "description": "政府通过法律法规、制度改革、红线管制、考核督查、税收金融与生态规制等“间接引导”手段营造发展环境。",
+                "keywords": [
+                    "党政同责", "耕地红线", "耕地保护", "非农化", "非粮化", "占补平衡", "永久基本农田",
+                    "第二轮土地承包", "延长三十年", "三权分置", "土地流转", "宅基地", "产权交易",
+                    "普惠金融", "金融服务", "投融资机制", "利益补偿", "生态保护", "面源污染",
+                    "化肥农药减量", "碳达峰", "碳中和", "农业碳汇", "十年禁渔", "人居环境",
+                    "乡村治理", "基层党组织", "五级书记", "移风易俗", "平安乡村", "防止返贫",
+                    "常态化帮扶", "监测帮扶", "利益联结", "形式主义",
+                ],
+            },
+        ],
+    },
+    "McDonnell & Elmore 政策工具四分法": {
+        "framework_id": "mcdonnell_elmore",
+        "name": "McDonnell & Elmore 政策工具四分法",
+        "description": (
+            "McDonnell & Elmore (1987) 公共政策工具四分法：依据政府干预的强制力与资源配置机制划分为"
+            "“命令规制型、经济激励型、能力建设型、系统变革型”四类，适合深入剖析“三农”治理逻辑与制度变迁。"
+        ),
+        "categories": [
+            {
+                "name": "命令规制型",
+                "code": "tool_mandate",
+                "description": "政府通过法律法规、强制标准、底线红线、行政问责与执法督查，对地方政府或经营主体设定必须遵守的行为规范。",
+                "keywords": [
+                    "耕地红线", "永久基本农田", "党政同责", "五级书记", "非农化", "非粮化",
+                    "严格", "严厉打击", "坚决守住", "红线", "底线", "考核", "督查", "追责问责",
+                    "十年禁渔", "用途管制", "占补平衡", "安全监管", "法治", "执法", "依法打击",
+                    "平安乡村", "形式主义", "负总责", "责任制",
+                ],
+            },
+            {
+                "name": "经济激励型",
+                "code": "tool_inducement",
+                "description": "政府通过财政补贴、价格托底、税收优惠、贴息信贷、政策性保险或生态补偿等资金转移支付，引导目标群体采取期望行动。",
+                "keywords": [
+                    "补贴", "最低收购价", "生产者补贴", "稻谷补贴", "农机购置", "农业保险",
+                    "完全成本保险", "种植收入保险", "保险+期货", "利益补偿", "生态保护补偿",
+                    "财政投入", "专项债", "贴息", "普惠金融", "信贷", "小额信贷", "以工代赈",
+                    "消费帮扶", "奖励", "激励", "保供稳价", "获利", "收益",
+                ],
+            },
+            {
+                "name": "能力建设型",
+                "code": "tool_capacity",
+                "description": "政府通过长期投资基础设施、科技创新、种业攻关、教育医疗与人才培训，提升农业生产能力与农村公共服务水平。",
+                "keywords": [
+                    "高标准农田", "农田水利", "灌区", "基础设施", "种业振兴", "生物育种",
+                    "关键核心技术", "农业科技", "农业新质生产力", "农机装备", "智慧农业",
+                    "数字乡村", "设施农业", "冷链物流", "科技小院", "科技特派员", "高素质农民",
+                    "人才", "教育", "医疗卫生", "公共服务", "人居环境", "单产提升", "防灾减灾",
+                    "黑土地", "盐碱地", "农技推广",
+                ],
+            },
+            {
+                "name": "系统变革型",
+                "code": "tool_syschange",
+                "description": "政府通过土地产权改革、组织体系重构、城乡要素市场化配置与体制机制创新，在主体间重新分配权力与制度安排。",
+                "keywords": [
+                    "改革", "第二轮土地承包", "延长三十年", "三权分置", "土地流转", "宅基地",
+                    "集体经济", "产权交易", "新型农业经营主体", "农民合作社", "家庭农场",
+                    "社会化服务", "生产托管", "城乡融合", "要素流动", "投融资机制", "体制机制",
+                    "乡村治理", "基层党组织", "常态化帮扶", "监测帮扶", "利益联结", "县管校聘",
+                    "一二三产业融合", "产销对接",
+                ],
+            },
+        ],
+    },
+}
 
-SYSTEM_PROMPT = """你是一位资深的中国农业经济管理学者与公共政策文本分析专家。
-请严格依据 Rothwell & Zegveld (1985) 政策工具三分法，对给定的中国涉农政策条款逐条进行标准化分类编码：
+DEFAULT_CUSTOM_FRAMEWORK_ROWS: List[Dict[str, str]] = [
+    {
+        "类别名称": "生产端",
+        "判定标准与学术说明": "聚焦耕地、种业、农机、水利、农业科技及新型经营主体等农业生产要素与产能环节。",
+        "代表关键词（中/英文逗号分隔）": "高标准农田，耕地保护，粮食生产，单产提升，种业振兴，农机，农业科技，设施农业，社会化服务，新型农业经营主体",
+    },
+    {
+        "类别名称": "流通与市场端",
+        "判定标准与学术说明": "聚焦价格支持、农业保险、农产品加工、冷链物流、农村电商、品牌消费与农民增收环节。",
+        "代表关键词（中/英文逗号分隔）": "最低收购价，生产者补贴，农业保险，农村电商，冷链物流，区域公用品牌，产销对接，乡村消费，农产品加工，农民增收",
+    },
+    {
+        "类别名称": "生态与治理端",
+        "判定标准与学术说明": "聚焦绿色低碳转型、面源污染治理、农村人居环境、土地产权改革与基层乡村治理环节。",
+        "代表关键词（中/英文逗号分隔）": "绿色低碳，生态保护，面源污染，人居环境，碳汇，土地承包，土地流转，乡村治理，基层党组织，防返贫",
+    },
+]
 
-1. 供给型（直接提供资金、技术、人才、基础设施、公共服务与生产要素的推力）：
-   如高标准农田建设、农田水利、种业振兴与生物育种攻关、农机研发、数字乡村与智慧农业基建、农业社会化服务/托管、高素质农民培育、科技小院、财政专项投入等。
-2. 需求型（通过拉动市场需求、稳定价格与收益预期、开拓流通与消费市场的拉力）：
-   如最低收购价、生产者补贴与稻谷补贴、政策性农业保险与“保险+期货”、农村电商与直播助农、产销对接、区域公用品牌、消费帮扶、农产品冷链流通与乡村消费拓展等。
-3. 环境型（通过法律法规、制度改革、红线管制、考核督查、税收与普惠金融引导的间接治理环境）：
-   如耕地保护与18亿亩红线、党政同责考核、占补平衡、第二轮土地承包延包与三权分置、土地流转规范、生态保护补偿、农业面源污染治理与双碳约束、乡村治理体系、乡村振兴普惠金融引导等。
 
-判定原则：
-- 每条条款必须归入唯一主类别，且 tool_type 只能是 "供给型"、"需求型"、"环境型" 三者之一。
-- 严格忠实原文，使用规范的农经学术术语。
+def compute_framework_hash(framework: Dict[str, Any]) -> str:
+    """计算编码理论框架名称与类别结构的确定性哈希，防止切换框架时误命中旧缓存。"""
+    canonical = {
+        "name": framework.get("name", ""),
+        "categories": [
+            {
+                "name": c.get("name", ""),
+                "description": c.get("description", ""),
+                "keywords": sorted(c.get("keywords", [])),
+            }
+            for c in framework.get("categories", [])
+        ],
+    }
+    raw = json.dumps(canonical, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def get_preset_framework(framework_name: str) -> Dict[str, Any]:
+    """返回内置理论框架的深拷贝，并附带 framework_hash。"""
+    base = copy.deepcopy(
+        PRESET_FRAMEWORKS.get(framework_name, PRESET_FRAMEWORKS["Rothwell & Zegveld 政策工具三分法"])
+    )
+    base["framework_hash"] = compute_framework_hash(base)
+    return base
+
+
+def get_default_custom_framework_df() -> pd.DataFrame:
+    """返回自定义编码框架的初始示例 DataFrame（供 st.data_editor 展示与修改）。"""
+    return pd.DataFrame(DEFAULT_CUSTOM_FRAMEWORK_ROWS)
+
+
+def parse_custom_framework_from_editor_df(
+    editor_df: pd.DataFrame,
+    custom_name: str = "自定义政策编码框架",
+) -> Tuple[Optional[Dict[str, Any]], List[str]]:
+    """从 st.data_editor 解析用户自定义编码框架，生成合法 Stata 变量前缀与唯一哈希。"""
+    warnings: List[str] = []
+    categories: List[Dict[str, Any]] = []
+    seen_names: set[str] = set()
+
+    if editor_df is None or editor_df.empty:
+        return None, ["自定义编码框架为空，请至少配置 2 个有效类别。"]
+
+    for idx, row in editor_df.iterrows():
+        raw_name = "" if pd.isna(row.get("类别名称")) else str(row.get("类别名称")).strip()
+        raw_desc = "" if pd.isna(row.get("判定标准与学术说明")) else str(row.get("判定标准与学术说明")).strip()
+        raw_kws = "" if pd.isna(row.get("代表关键词（中/英文逗号分隔）")) else str(row.get("代表关键词（中/英文逗号分隔）")).strip()
+
+        if not raw_name and not raw_desc and not raw_kws:
+            continue
+        if not raw_name:
+            warnings.append(f"第 {int(idx) + 1} 行缺少类别名称，已跳过。")
+            continue
+        if raw_name in seen_names:
+            warnings.append(f"检测到重复类别名称「{raw_name}」，已跳过重复行。")
+            continue
+        seen_names.add(raw_name)
+
+        kws = list(dict.fromkeys(k.strip() for k in _KW_SPLIT_RE.split(raw_kws) if k.strip()))
+        desc = raw_desc or f"归属“{raw_name}”维度的政策条款。"
+        cat_code = f"tool_cat{len(categories) + 1}"
+        categories.append(
+            {
+                "name": raw_name,
+                "code": cat_code,
+                "description": desc,
+                "keywords": kws,
+            }
+        )
+
+    if len(categories) < 2:
+        warnings.append("有效类别不足 2 个，请至少填写 2 个类别名称后再执行编码。")
+        return None, warnings
+
+    fw_name = (custom_name or "自定义政策编码框架").strip() or "自定义政策编码框架"
+    framework: Dict[str, Any] = {
+        "framework_id": "custom",
+        "name": fw_name,
+        "description": f"研究者自定义政策文本编码框架（共 {len(categories)} 类：{' / '.join(c['name'] for c in categories)}）。",
+        "categories": categories,
+    }
+    framework["framework_hash"] = compute_framework_hash(framework)
+    return framework, warnings
+
+
+def build_system_prompt(framework: Dict[str, Any]) -> str:
+    """将当前选定/自定义的理论框架类别与判定标准动态拼装为严格 JSON 系统提示词。"""
+    categories = framework.get("categories", [])
+    valid_names = [c["name"] for c in categories]
+    valid_union = " | ".join(valid_names)
+
+    cat_lines: List[str] = []
+    for idx, cat in enumerate(categories, start=1):
+        kw_sample = "、".join(cat.get("keywords", [])[:12])
+        kw_part = f"（代表关键词参考：{kw_sample}）" if kw_sample else ""
+        cat_lines.append(f"{idx}. **{cat['name']}**：{cat.get('description', '')}{kw_part}")
+
+    categories_block = "\n".join(cat_lines)
+    example_cat = valid_names[0] if valid_names else "类别1"
+
+    return f"""你是一位资深的中国农业经济管理学者与公共政策文本分析专家。
+请严格依据【{framework.get('name', '政策编码框架')}】，对给定的中国涉农政策条款逐条进行标准化分类编码。
+
+框架说明：{framework.get('description', '')}
+
+本框架包含以下 {len(categories)} 个互斥主类别与判定标准：
+{categories_block}
+
+强制判定原则：
+- 每条条款必须归入唯一主类别，且 `tool_type` 字段**必须严格等于**以下合法类别名称之一：{valid_names}（严禁自行发明其他类别名）。
+- 严格忠实原文，使用规范的农业经济管理与公共政策学术术语。
 - 必须且仅返回合法 JSON，禁止输出 Markdown 代码块标记外的任何额外说明文字。
 
 输出 JSON 格式严格如下：
-{
+{{
   "items": [
-    {
+    {{
       "clause_id": 1,
-      "tool_type": "供给型",
-      "sub_tool": "4到12字具体子工具名称",
+      "tool_type": "{example_cat}",
+      "sub_tool": "4到12字具体子工具或政策手段名称",
       "confidence": 0.90,
-      "reason": "20到60字简明编码依据"
-    }
+      "reason": "20到60字简明编码依据，说明为何符合该类别的判定标准"
+    }}
   ],
-  "academic_summary": "180到320字农经学术风格综合解读，概括三类政策工具的配比特征与政策逻辑"
-}
+  "academic_summary": "180到320字农经学术风格综合解读，基于【{framework.get('name', '当前框架')}】概括各类别（{valid_union}）的配比特征、政策逻辑与优化建议"
+}}
 """
-
-# 离线规则兜底词典：(关键词, 权重, 子工具名称)
-_OFFLINE_RULES: Dict[str, List[Tuple[str, float, str]]] = {
-    "供给型": [
-        ("高标准农田", 3.0, "农田基础设施建设"),
-        ("农田水利", 2.6, "农田水利设施投入"),
-        ("灌区", 2.3, "农田水利设施投入"),
-        ("种业振兴", 3.0, "种业科技要素供给"),
-        ("生物育种", 2.8, "农业前沿科技攻关"),
-        ("基因编辑", 2.6, "农业前沿科技攻关"),
-        ("分子育种", 2.6, "农业前沿科技攻关"),
-        ("关键核心技术", 2.8, "农业科技研发攻关"),
-        ("农业新质生产力", 2.8, "农业科技创新供给"),
-        ("农业科技", 2.5, "农业科技创新供给"),
-        ("农机", 2.3, "农机装备要素供给"),
-        ("智慧农业", 2.5, "数字基础设施供给"),
-        ("数字农田", 2.5, "数字基础设施供给"),
-        ("智慧牧场", 2.4, "数字基础设施供给"),
-        ("植物工厂", 2.4, "现代设施农业建设"),
-        ("设施农业", 2.5, "现代设施农业建设"),
-        ("物联网", 2.0, "信息要素供给"),
-        ("大数据", 2.0, "信息要素供给"),
-        ("人工智能", 2.2, "前沿技术供给"),
-        ("北斗导航", 2.2, "智慧装备供给"),
-        ("无人机", 2.2, "智慧农机服务"),
-        ("社会化服务", 2.6, "农业公共服务供给"),
-        ("生产托管", 2.6, "农业生产托管服务"),
-        ("代耕代种", 2.4, "农业生产托管服务"),
-        ("科技小院", 2.4, "基层农技推广与人才培育"),
-        ("科技特派员", 2.4, "基层农技推广与人才培育"),
-        ("农技推广", 2.4, "基层农技推广服务"),
-        ("高素质农民", 2.5, "农村人力资本培育"),
-        ("乡村人才", 2.4, "乡村人力资本供给"),
-        ("盐碱地", 2.3, "耕地资源开发供给"),
-        ("黑土地", 2.3, "耕地质量提升工程"),
-        ("单产提升", 2.4, "良田良种良法集成供给"),
-        ("粮食产能", 2.3, "粮食综合产能建设"),
-        ("以工代赈", 2.2, "农村公共工程投入"),
-        ("数字乡村", 2.2, "乡村数字基建供给"),
-        ("基础设施", 2.3, "农村公共基础设施供给"),
-        ("公共服务", 2.3, "县域公共服务供给"),
-        ("教育", 2.0, "农村教育公共服务"),
-        ("医疗卫生", 2.2, "农村医疗公共服务"),
-        ("财政投入", 2.4, "财政资金要素供给"),
-        ("防灾减灾", 2.4, "农业防灾设施供给"),
-    ],
-    "需求型": [
-        ("最低收购价", 3.5, "农产品价格托底支持"),
-        ("生产者补贴", 3.2, "直接补贴与收益保障"),
-        ("稻谷补贴", 3.2, "直接补贴与收益保障"),
-        ("购置与应用补贴", 2.8, "农机购置需求补贴"),
-        ("农业保险", 3.0, "政策性农业保险保障"),
-        ("完全成本保险", 3.2, "农业收益风险保障"),
-        ("种植收入保险", 3.2, "农业收益风险保障"),
-        ("保险+期货", 3.0, "金融衍生品价格风险对冲"),
-        ("保险加期货", 3.0, "金融衍生品价格风险对冲"),
-        ("农村电商", 2.8, "农产品网络市场开拓"),
-        ("数商兴农", 2.8, "数字商贸产销对接"),
-        ("直播带货", 2.8, "新业态消费拉动"),
-        ("产销对接", 3.0, "农产品产销渠道畅通"),
-        ("区域公用品牌", 2.8, "农产品品牌需求拉动"),
-        ("地理标志", 2.6, "优质农产品品牌建设"),
-        ("消费帮扶", 3.0, "定向消费需求帮扶"),
-        ("乡村消费", 3.2, "乡村消费市场拓展"),
-        ("消费需求", 3.0, "乡村消费市场拓展"),
-        ("冷链物流", 2.4, "农产品流通体系拉动"),
-        ("农村物流", 2.3, "农产品流通渠道建设"),
-        ("乡村旅游", 2.6, "乡村文旅消费拉动"),
-        ("休闲农业", 2.6, "乡村休闲消费拓展"),
-        ("农文旅", 2.8, "农文旅融合消费拉动"),
-        ("农产品贸易", 2.8, "农产品进出口贸易调控"),
-        ("收益预期", 2.5, "市场收益预期稳定"),
-        ("保供稳价", 2.6, "市场供需与价格调控"),
-        ("出村进城", 2.6, "农产品上行市场开拓"),
-        ("农民增收", 2.2, "增收激励与消费培育"),
-        ("务工就业", 2.4, "农村劳动力就业促收"),
-    ],
-    "环境型": [
-        ("党政同责", 3.4, "行政考核与责任约束"),
-        ("耕地红线", 3.4, "资源红线与用途管制"),
-        ("耕地保护", 2.8, "耕地用途管制制度"),
-        ("非农化", 3.2, "法规管制与执法约束"),
-        ("非粮化", 3.2, "法规管制与执法约束"),
-        ("占补平衡", 3.0, "耕地制度性平衡约束"),
-        ("永久基本农田", 2.8, "土地空间用途管制"),
-        ("第二轮土地承包", 3.4, "农村土地产权制度改革"),
-        ("延长三十年", 3.4, "农村土地承包制度稳定"),
-        ("三权分置", 3.4, "农地产权制度完善"),
-        ("土地流转", 2.8, "要素市场制度规范"),
-        ("宅基地", 3.0, "农村土地制度改革"),
-        ("产权交易", 2.8, "农村要素市场制度建设"),
-        ("普惠金融", 3.0, "涉农金融政策环境引导"),
-        ("金融服务", 2.6, "涉农金融政策环境引导"),
-        ("投融资机制", 2.8, "乡村振兴投融资体制"),
-        ("利益补偿", 3.0, "主产区制度性利益协调"),
-        ("生态保护", 2.8, "生态制度与保护规制"),
-        ("面源污染", 2.8, "生态环境治理规制"),
-        ("化肥农药减量", 2.6, "绿色生产标准约束"),
-        ("碳达峰", 3.0, "双碳战略与低碳规制"),
-        ("碳中和", 3.0, "双碳战略与低碳规制"),
-        ("农业碳汇", 2.8, "低碳核算与生态制度"),
-        ("十年禁渔", 3.0, "生态保护法规管制"),
-        ("人居环境", 2.4, "乡村治理与环境改善"),
-        ("乡村治理", 3.0, "基层乡村治理体系建设"),
-        ("基层党组织", 3.0, "党建引领与组织保障"),
-        ("五级书记", 3.2, "行政责任制考核约束"),
-        ("移风易俗", 2.8, "文明乡风与治理规范"),
-        ("平安乡村", 2.8, "农村法治与安全监管"),
-        ("防止返贫", 2.6, "常态化防返贫监测机制"),
-        ("常态化帮扶", 2.6, "防返贫监测治理机制"),
-        ("监测帮扶", 2.6, "防返贫监测治理机制"),
-        ("利益联结", 2.6, "联农带农制度安排"),
-        ("形式主义", 3.0, "工作作风与减负规范"),
-    ],
-}
 
 
 def _is_placeholder_key(val: Optional[str]) -> bool:
@@ -244,12 +354,7 @@ def prepare_clause_records(
     mode: str = "fast",
     max_clauses_per_doc: int = 8,
 ) -> List[Dict[str, Any]]:
-    """按编码模式提取待编码政策条款。
-
-    mode:
-      - "fast": 快速精选模式（每份文件均匀抽取 max_clauses_per_doc 条核心条款）
-      - "full": 全量深度模式（逐段全量编码）
-    """
+    """按编码模式提取待编码政策条款。"""
     records: List[Dict[str, Any]] = []
     cid = 1
     for doc in docs:
@@ -279,8 +384,12 @@ def build_cache_key(
     custom_base_url: str,
     mode: str,
     max_clauses_per_doc: int,
+    framework: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """根据文档内容指纹、引擎、模型名、Base URL 与编码范围生成确定性缓存键。"""
+    """生成确定性缓存键，严格包含编码理论框架名称与类别结构哈希，防止跨框架误读缓存。"""
+    active_fw = framework or get_preset_framework("Rothwell & Zegveld 政策工具三分法")
+    fw_hash = active_fw.get("framework_hash") or compute_framework_hash(active_fw)
+
     doc_sig = [
         {
             "filename": d.get("filename", ""),
@@ -296,10 +405,13 @@ def build_cache_key(
         "base_url": resolve_base_url(engine, custom_base_url) or "",
         "mode": mode,
         "max_clauses": max_clauses_per_doc if mode == "fast" else "all",
+        "framework_name": active_fw.get("name", ""),
+        "framework_hash": fw_hash,
     }
     digest = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     safe_engine = re.sub(r"[^a-zA-Z0-9]+", "_", engine).strip("_").lower() or "engine"
-    return f"{safe_engine}_{mode}_{digest[:16]}"
+    safe_fw = re.sub(r"[^a-zA-Z0-9]+", "_", active_fw.get("framework_id", "fw")).strip("_").lower() or "fw"
+    return f"{safe_engine}_{safe_fw}_{mode}_{digest[:16]}"
 
 
 def load_cached_coding_result(cache_key: str) -> Optional[Dict[str, Any]]:
@@ -317,6 +429,9 @@ def load_cached_coding_result(cache_key: str) -> Optional[Dict[str, Any]]:
             "df": pd.DataFrame(records),
             "academic_summary": data.get("academic_summary", ""),
             "engine_used": data.get("engine_used", ""),
+            "framework_name": data.get("framework_name", "Rothwell & Zegveld 政策工具三分法"),
+            "framework_categories": data.get("framework_categories", []),
+            "framework_hash": data.get("framework_hash", ""),
             "generated_at": data.get("generated_at", ""),
             "coding_mode": data.get("coding_mode", "fast"),
             "fallback_used": bool(data.get("fallback_used", False)),
@@ -342,6 +457,9 @@ def save_coding_result_to_cache(cache_key: str, result: Dict[str, Any]) -> Optio
     payload = {
         "cache_key": cache_key,
         "engine_used": result.get("engine_used", ""),
+        "framework_name": result.get("framework_name", ""),
+        "framework_categories": result.get("framework_categories", []),
+        "framework_hash": result.get("framework_hash", ""),
         "generated_at": result.get("generated_at", ""),
         "coding_mode": result.get("coding_mode", "fast"),
         "fallback_used": bool(result.get("fallback_used", False)),
@@ -354,90 +472,140 @@ def save_coding_result_to_cache(cache_key: str, result: Dict[str, Any]) -> Optio
     return str(cache_file)
 
 
-def _offline_classify_single(clause: str) -> Tuple[str, str, float, str]:
-    """对单条涉农政策条款进行离线规则分类。"""
-    scores: Dict[str, float] = {"供给型": 0.0, "需求型": 0.0, "环境型": 0.0}
-    matched_hits: Dict[str, List[Tuple[str, float, str]]] = {
-        "供给型": [],
-        "需求型": [],
-        "环境型": [],
-    }
+def _extract_terms_from_category(cat: Dict[str, Any]) -> List[Tuple[str, float]]:
+    """从任意类别定义中动态提取离线匹配关键词与权重（防 KeyError，支持任意自定义框架）。"""
+    terms: List[Tuple[str, float]] = []
+    seen: set[str] = set()
 
-    for tool_type, rules in _OFFLINE_RULES.items():
-        for kw, weight, sub_tool in rules:
-            if kw in clause:
-                scores[tool_type] += weight
-                matched_hits[tool_type].append((kw, weight, sub_tool))
+    # 1. 显式配置的代表关键词（最高权重，越长越精准）
+    for kw in cat.get("keywords", []):
+        k = kw.strip()
+        if len(k) >= 2 and k not in seen:
+            seen.add(k)
+            weight = 3.0 if len(k) >= 4 else 2.4
+            terms.append((k, weight))
 
-    best_tool = max(scores.items(), key=lambda x: x[1])[0]
-    best_score = scores[best_tool]
+    # 2. 类别名称本身去“型/端/类”后的核心词
+    core_name = re.sub(r"[型端类]$", "", cat.get("name", "").strip())
+    if len(core_name) >= 2 and core_name not in seen:
+        seen.add(core_name)
+        terms.append((core_name, 2.2))
+
+    # 3. 从判定标准/学术说明中提取 2-4 字中文实质短语作为补充匹配词
+    desc = cat.get("description", "")
+    desc_chunks = re.findall(r"[\u4e00-\u9fff]{2,6}", desc)
+    generic_skip = {"政府", "通过", "以及", "方式", "手段", "政策", "工具", "条款", "领域", "发展", "环节", "聚焦", "归属", "维度", "行为", "主体"}
+    for chunk in desc_chunks:
+        # 切取有意义的 2-4 字短语
+        sub_candidates = [chunk] if len(chunk) <= 4 else [chunk[:2], chunk[-2:], chunk[:4]]
+        for c in sub_candidates:
+            if len(c) >= 2 and c not in seen and c not in generic_skip:
+                seen.add(c)
+                terms.append((c, 1.0))
+
+    return terms
+
+
+def _offline_classify_single_dynamic(
+    clause: str,
+    framework: Dict[str, Any],
+    compiled_rules: Dict[str, List[Tuple[str, float]]],
+) -> Tuple[str, str, float, str]:
+    """基于当前理论框架动态关键词对单条政策条款进行离线规则分类（绝不发生 KeyError）。"""
+    categories = framework.get("categories", [])
+    if not categories:
+        return "未分类", "通用政策条款", 0.50, "未检测到有效类别定义。"
+
+    scores: Dict[str, float] = {c["name"]: 0.0 for c in categories}
+    hits_by_cat: Dict[str, List[Tuple[str, float]]] = {c["name"]: [] for c in categories}
+
+    for cat in categories:
+        cat_name = cat["name"]
+        for term, weight in compiled_rules.get(cat_name, []):
+            if term in clause:
+                scores[cat_name] += weight
+                hits_by_cat[cat_name].append((term, weight))
+
+    best_cat = max(scores.items(), key=lambda x: x[1])[0]
+    best_score = scores[best_cat]
     total_score = sum(scores.values())
 
     if best_score <= 0:
-        if any(w in clause for w in ("补贴", "收购", "市场", "品牌", "销售", "消费", "保险", "贸易")):
-            return "需求型", "市场激励与收益保障", 0.65, "条款侧重市场补贴、价格或流通需求端引导，归入需求型政策工具。"
-        if any(w in clause for w in ("制度", "改革", "严格", "规范", "监督", "考核", "金融", "治理", "法治")):
-            return "环境型", "制度规范与治理环境", 0.65, "条款强调制度约束、规范治理或金融生态引导，归入环境型政策工具。"
-        return "供给型", "基础要素与公共服务供给", 0.62, "条款以政府直接投入、项目建设或要素能力提升为主，归入供给型政策工具。"
+        # 兜底：按条款与各类别说明的字符重叠度选择最相近类别，保证安全不报错
+        best_overlap = -1
+        for cat in categories:
+            desc_chars = set(re.findall(r"[\u4e00-\u9fff]", cat.get("name", "") + cat.get("description", "")))
+            overlap = sum(1 for ch in desc_chars if ch in clause)
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_cat = cat["name"]
+        return (
+            best_cat,
+            f"{best_cat}综合举措",
+            0.60,
+            f"未直接命中预设高权重词，依据文本语义重叠度兜底归入【{best_cat}】（建议切换大模型进一步精细编码）。",
+        )
 
-    hits_sorted = sorted(matched_hits[best_tool], key=lambda x: x[1], reverse=True)
-    top_keywords = [h[0] for h in hits_sorted[:3]]
-    sub_tool = hits_sorted[0][2]
+    hits_sorted = sorted(hits_by_cat[best_cat], key=lambda x: x[1], reverse=True)
+    top_kws = [h[0] for h in hits_sorted[:3]]
+    sub_tool = f"{top_kws[0]}相关工具" if len(top_kws[0]) <= 8 else top_kws[0][:10]
     dominance = best_score / total_score if total_score > 0 else 0.7
-    confidence = round(min(0.95, 0.68 + 0.25 * dominance), 2)
-
-    reason_templates = {
-        "供给型": f"条款聚焦“{'、'.join(top_keywords)}”，体现政府直接投入生产要素、技术或公共服务的供给推力。",
-        "需求型": f"条款聚焦“{'、'.join(top_keywords)}”，通过价格支持、风险保障或市场流通拉动涉农需求。",
-        "环境型": f"条款聚焦“{'、'.join(top_keywords)}”，通过制度改革、红线管制或基层治理引导营造发展环境。",
-    }
-    return best_tool, sub_tool, confidence, reason_templates[best_tool]
+    confidence = round(min(0.95, 0.66 + 0.27 * dominance), 2)
+    reason = f"条款命中【{best_cat}】核心特征词“{'、'.join(top_kws)}”，符合该类别在【{framework.get('name', '当前框架')}】下的判定口径。"
+    return best_cat, sub_tool, confidence, reason
 
 
-def _build_offline_academic_summary(df: pd.DataFrame) -> str:
-    """根据实际编码结果生成农经学术风格解读。"""
+def _build_offline_academic_summary(df: pd.DataFrame, framework: Dict[str, Any]) -> str:
+    """完全动态地根据当前理论框架与编码分布生成农经学术风格解读。"""
     if df.empty:
         return "当前样本暂无可编码政策条款。"
     total = len(df)
     counts = df["工具大类"].value_counts()
-    sup_n = int(counts.get("供给型", 0))
-    dem_n = int(counts.get("需求型", 0))
-    env_n = int(counts.get("环境型", 0))
-    sup_p = sup_n / total * 100
-    dem_p = dem_n / total * 100
-    env_p = env_n / total * 100
+    categories = framework.get("categories", [])
+    cat_names = [c["name"] for c in categories] if categories else list(counts.index)
 
-    dominant = max(
-        [("供给型", sup_p), ("需求型", dem_p), ("环境型", env_p)],
-        key=lambda x: x[1],
-    )[0]
-    weakest = min(
-        [("供给型", sup_p), ("需求型", dem_p), ("环境型", env_p)],
-        key=lambda x: x[1],
-    )[0]
+    stats = []
+    for name in cat_names:
+        n = int(counts.get(name, 0))
+        pct = n / total * 100 if total > 0 else 0.0
+        stats.append((name, n, pct))
+
+    stats_sorted = sorted(stats, key=lambda x: x[2], reverse=True)
+    dist_text = "、".join(f"**{name}**占比 **{pct:.1f}%**（{n}条）" for name, n, pct in stats)
+    dominant = stats_sorted[0][0]
+    weakest = stats_sorted[-1][0]
 
     return (
-        f"基于 Rothwell & Zegveld 政策工具三分法对 {total} 条核心涉农政策条款的量化编码结果显示，"
-        f"供给型、环境型与需求型政策工具分别占比 **{sup_p:.1f}%**（{sup_n}条）、**{env_p:.1f}%**（{env_n}条）与"
-        f"**{dem_p:.1f}%**（{dem_n}条），整体呈现以**{dominant}政策工具**为主导、多类工具协同发力的配置格局。"
-        f"其中，供给型工具密集投向高标准农田、种业振兴、现代设施农业与农村公共服务短板；"
-        f"环境型工具通过耕地保护党政同责、农村土地改革与乡村治理夯实制度底座；"
-        f"相对而言，**{weakest}政策工具**占比偏低。从农业经济管理视角看，后续政策优化宜在保持要素供给与制度约束定力的基础上，"
-        f"进一步强化价格保险、产销对接、乡村消费新场景与区域公用品牌培育等市场拉动工具，提升政策组合的结构均衡性与小农户增收实效。"
+        f"基于【{framework.get('name', '当前编码框架')}】对 {total} 条核心涉农政策条款的离线量化编码结果显示，"
+        f"各类别分布为：{dist_text}。整体上呈现以**{dominant}**为主导、多维政策手段协同发力的结构特征，"
+        f"而**{weakest}**所占比重相对偏低。从农业经济管理实证视角看，建议在保持核心政策定力的同时，"
+        f"进一步关注{weakest}相关举措的配套落地，提升政策组合的结构均衡性；正式论文发表前建议使用大模型引擎复核编码并检验稳健性。"
     )
 
 
 def offline_code_clauses(
     clause_records: List[Dict[str, Any]],
+    framework: Optional[Dict[str, Any]] = None,
     coding_mode: str = "fast",
     progress_callback: Optional[Callable[[int, int, str], None]] = None,
 ) -> Dict[str, Any]:
-    """无需 API Key 的离线规则兜底编码模式。"""
+    """无需 API Key 的动态离线规则兜底编码模式（自动适配三分法、四分法及任意自定义框架）。"""
+    active_fw = framework or get_preset_framework("Rothwell & Zegveld 政策工具三分法")
+    fw_hash = active_fw.get("framework_hash") or compute_framework_hash(active_fw)
+
     if progress_callback:
-        progress_callback(0, 1, f"正在使用离线规则引擎编码 {len(clause_records)} 条政策条款...")
+        progress_callback(0, 1, f"正在使用离线规则引擎按【{active_fw['name']}】编码 {len(clause_records)} 条政策条款...")
+
+    compiled_rules = {
+        cat["name"]: _extract_terms_from_category(cat)
+        for cat in active_fw.get("categories", [])
+    }
+
     rows: List[Dict[str, Any]] = []
     for rec in clause_records:
-        tool_type, sub_tool, conf, reason = _offline_classify_single(rec["clause"])
+        tool_type, sub_tool, conf, reason = _offline_classify_single_dynamic(
+            rec["clause"], active_fw, compiled_rules
+        )
         rows.append(
             {
                 "条款编号": rec["clause_id"],
@@ -453,10 +621,14 @@ def offline_code_clauses(
     df = pd.DataFrame(rows)
     if progress_callback:
         progress_callback(1, 1, f"离线规则编码完成（共 {len(df)} 条）。")
+
     return {
         "df": df,
-        "academic_summary": _build_offline_academic_summary(df),
+        "academic_summary": _build_offline_academic_summary(df, active_fw),
         "engine_used": "离线规则兜底 (offline-rule-v1)",
+        "framework_name": active_fw["name"],
+        "framework_categories": [{"name": c["name"], "code": c["code"]} for c in active_fw.get("categories", [])],
+        "framework_hash": fw_hash,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "coding_mode": coding_mode,
         "fallback_used": False,
@@ -484,20 +656,23 @@ def _extract_json_payload(raw_content: str) -> Dict[str, Any]:
         raise
 
 
-def _normalize_tool_type(raw_label: str) -> str:
-    """将模型输出的工具类别标准化为三大类之一。"""
+def _normalize_tool_type(raw_label: str, valid_names: List[str]) -> str:
+    """将模型输出的工具类别严格映射到当前框架的合法类别列表中。"""
     text = (raw_label or "").strip()
-    for valid in VALID_TOOL_TYPES:
-        if valid in text:
+    if text in valid_names:
+        return text
+    for valid in valid_names:
+        if valid in text or text in valid:
             return valid
+    # 针对三分法英文输出兜底
     lowered = text.lower()
-    if "supply" in lowered:
+    if "supply" in lowered and "供给型" in valid_names:
         return "供给型"
-    if "demand" in lowered:
+    if "demand" in lowered and "需求型" in valid_names:
         return "需求型"
-    if "env" in lowered:
+    if "env" in lowered and "环境型" in valid_names:
         return "环境型"
-    return "供给型"
+    return valid_names[0] if valid_names else text
 
 
 def classify_fatal_api_error(exc: Exception, engine: str, model_name: str, base_url: str) -> Optional[str]:
@@ -507,7 +682,6 @@ def classify_fatal_api_error(exc: Exception, engine: str, model_name: str, base_
     lowered = raw_msg.lower()
     exc_name = type(exc).__name__.lower()
 
-    # 1. 401 鉴权失败
     if (
         status_code == 401
         or "authenticationerror" in exc_name
@@ -525,7 +699,6 @@ def classify_fatal_api_error(exc: Exception, engine: str, model_name: str, base_
             f"3. 确认密钥未过期、未被禁用，或先切换为【离线规则兜底】模式继续体验。"
         )
 
-    # 2. 余额不足 / 欠费 / 额度耗尽
     if (
         status_code == 402
         or "insufficient balance" in lowered
@@ -543,7 +716,6 @@ def classify_fatal_api_error(exc: Exception, engine: str, model_name: str, base_
             f"2. 充值或更换可用账号后重试，或先切换为【离线规则兜底】模式演示。"
         )
 
-    # 3. 模型名称不存在 / 404 接口错误
     if (
         status_code == 404
         or "model_not_found" in lowered
@@ -563,12 +735,18 @@ def code_policy_clauses(
     model_name: Optional[str] = None,
     api_key: str = "",
     custom_base_url: str = "",
+    framework: Optional[Dict[str, Any]] = None,
     coding_mode: str = "fast",
     batch_size: int = 12,
     progress_callback: Optional[Callable[[int, int, str], None]] = None,
 ) -> Dict[str, Any]:
-    """统一执行政策工具编码：支持 DeepSeek / Gemini / OpenAI (GPT) / 自定义 Base URL 与离线兜底。"""
+    """统一执行多理论框架政策工具编码：支持 DeepSeek / Gemini / OpenAI (GPT) 与离线兜底。"""
+    active_fw = framework or get_preset_framework("Rothwell & Zegveld 政策工具三分法")
+    fw_hash = active_fw.get("framework_hash") or compute_framework_hash(active_fw)
+    fw_cats_meta = [{"name": c["name"], "code": c["code"]} for c in active_fw.get("categories", [])]
+    valid_names = [c["name"] for c in fw_cats_meta]
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
     if not clause_records:
         return {
             "df": pd.DataFrame(
@@ -576,6 +754,9 @@ def code_policy_clauses(
             ),
             "academic_summary": "暂无可编码的政策条款，请先加载政策文本。",
             "engine_used": engine,
+            "framework_name": active_fw["name"],
+            "framework_categories": fw_cats_meta,
+            "framework_hash": fw_hash,
             "generated_at": now_str,
             "coding_mode": coding_mode,
             "fallback_used": False,
@@ -588,6 +769,7 @@ def code_policy_clauses(
     if engine == "离线规则兜底" or engine not in ENGINE_CONFIGS:
         return offline_code_clauses(
             clause_records,
+            framework=active_fw,
             coding_mode=coding_mode,
             progress_callback=progress_callback,
         )
@@ -600,15 +782,22 @@ def code_policy_clauses(
     if not resolved_key:
         offline_res = offline_code_clauses(
             clause_records,
+            framework=active_fw,
             coding_mode=coding_mode,
             progress_callback=progress_callback,
         )
         offline_res["fallback_used"] = True
         offline_res["warning"] = (
             f"未检测到 {engine} 的有效 API Key（既未在侧边栏填写，也未在 .env 中配置 {cfg['env_key']}），"
-            "已自动降级为【离线规则兜底模式】完成编码演示。"
+            f"已自动降级为【离线规则兜底模式】按【{active_fw['name']}】完成编码演示。"
         )
         return offline_res
+
+    system_prompt = build_system_prompt(active_fw)
+    compiled_offline_rules = {
+        cat["name"]: _extract_terms_from_category(cat)
+        for cat in active_fw.get("categories", [])
+    }
 
     client = OpenAI(
         api_key=resolved_key,
@@ -632,15 +821,14 @@ def code_policy_clauses(
             progress_callback(
                 batch_idx - 1,
                 total_batches,
-                f"正在调用 {engine} ({chosen_model}) 处理第 {batch_idx}/{total_batches} 批（本批 {len(batch)} 条）...",
+                f"正在调用 {engine} ({chosen_model}) 按【{active_fw['name']}】处理第 {batch_idx}/{total_batches} 批（本批 {len(batch)} 条）...",
             )
 
         prompt_lines = [
-            f"请对以下 {len(batch)} 条涉农政策条款按 Rothwell & Zegveld 三分法编码并输出严格 JSON："
+            f"请严格依据【{active_fw['name']}】（合法类别仅限：{valid_names}），对以下 {len(batch)} 条涉农政策条款编码并输出严格 JSON："
         ]
         for rec in batch:
             yr_str = f"{rec['year']}年" if rec["year"] is not None else "未知年份"
-            # 控制单条送入长度，防止极端超长段撑爆单批上下文
             clause_excerpt = rec["clause"][:450]
             prompt_lines.append(f"[{rec['clause_id']}] ({yr_str}·{rec['source_file']}) {clause_excerpt}")
         user_prompt = "\n".join(prompt_lines)
@@ -649,7 +837,7 @@ def code_policy_clauses(
             response = client.chat.completions.create(
                 model=chosen_model,
                 messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
                 temperature=0.1,
@@ -672,15 +860,17 @@ def code_policy_clauses(
                     matched = items[idx]
 
                 if matched is not None:
-                    tool_type = _normalize_tool_type(str(matched.get("tool_type", "")))
+                    tool_type = _normalize_tool_type(str(matched.get("tool_type", "")), valid_names)
                     sub_tool = str(matched.get("sub_tool", "政策子工具")).strip() or "政策子工具"
                     try:
                         conf = round(max(0.0, min(1.0, float(matched.get("confidence", 0.85)))), 2)
                     except (TypeError, ValueError):
                         conf = 0.85
-                    reason = str(matched.get("reason", "模型依据条款核心作用机制判定。")).strip()
+                    reason = str(matched.get("reason", "模型依据当前框架判定标准分类。")).strip()
                 else:
-                    tool_type, sub_tool, conf, reason = _offline_classify_single(rec["clause"])
+                    tool_type, sub_tool, conf, reason = _offline_classify_single_dynamic(
+                        rec["clause"], active_fw, compiled_offline_rules
+                    )
                     fallback_used = True
 
                 all_rows.append(
@@ -701,7 +891,6 @@ def code_policy_clauses(
                 summaries.append(batch_summary)
 
         except Exception as exc:
-            # 遇到 401 鉴权失败 / 余额不足 / 模型不存在时，立刻熔断停止后续批次
             fatal_msg = classify_fatal_api_error(exc, engine, chosen_model, effective_base_url)
             if fatal_msg:
                 if progress_callback:
@@ -710,6 +899,9 @@ def code_policy_clauses(
                     "df": pd.DataFrame(all_rows),
                     "academic_summary": "",
                     "engine_used": f"{engine} ({chosen_model})",
+                    "framework_name": active_fw["name"],
+                    "framework_categories": fw_cats_meta,
+                    "framework_hash": fw_hash,
                     "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                     "coding_mode": coding_mode,
                     "fallback_used": False,
@@ -719,13 +911,12 @@ def code_policy_clauses(
                     "from_cache": False,
                 }
 
-            # 非致命异常（如单批超时或 JSON 解析偶发错误）：仅回退当前批次
             fallback_used = True
             err_msg = f"{type(exc).__name__}: {str(exc)[:160]}"
             warnings.append(
                 f"第 {batch_idx}/{total_batches} 批调用 {engine} ({chosen_model}) 失败（{err_msg}），该批次已自动回退为离线规则兜底编码。"
             )
-            batch_offline = offline_code_clauses(batch, coding_mode=coding_mode)["df"]
+            batch_offline = offline_code_clauses(batch, framework=active_fw, coding_mode=coding_mode)["df"]
             all_rows.extend(batch_offline.to_dict(orient="records"))
 
     if progress_callback:
@@ -733,10 +924,9 @@ def code_policy_clauses(
 
     final_df = pd.DataFrame(all_rows)
     if summaries:
-        # 多批解读时去重并合并为简洁综合评述
         academic_summary = "\n\n".join(summaries[:3])
     else:
-        academic_summary = _build_offline_academic_summary(final_df)
+        academic_summary = _build_offline_academic_summary(final_df, active_fw)
 
     engine_label = f"{engine} ({chosen_model})"
     if custom_base_url.strip():
@@ -748,6 +938,9 @@ def code_policy_clauses(
         "df": final_df,
         "academic_summary": academic_summary,
         "engine_used": engine_label,
+        "framework_name": active_fw["name"],
+        "framework_categories": fw_cats_meta,
+        "framework_hash": fw_hash,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "coding_mode": coding_mode,
         "fallback_used": fallback_used,

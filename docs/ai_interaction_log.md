@@ -73,3 +73,34 @@
 ### 4. Git Commit 摘要
 - Commit Message: `feat: 接入 2020-2026 真实中央一号文件，新增 GPT 引擎、本地缓存与 Stata .do 实证导出`
 - 主要变更：迁移示例文本至 `data/demo_mock/`；新增 7 份 2020–2026 年中央一号文件全文；更新 `.env.example`、`.gitignore`、`src/text_processor.py`、`src/llm_coder.py`、`src/quant_analyzer.py`、`src/visualizer.py`、`app.py` 及交接/日志文档。
+
+---
+
+## 阶段二·科研平台化升级：解除预设框架限制，支持自定义主题维度与多理论编码框架（2026-12-26）
+
+### 1. 真实需求与目标
+- **科研反思驱动**：原系统写死了 6 大农经核心维度与 Rothwell & Zegveld 三分法，难以满足农业经济管理研究者围绕特定论文选题（如“农业碳排放”“农村土地流转”“产业链不同环节”或采用 McDonnell & Elmore 四分法）开展差异化实证分析的需求；
+- **Tab 2 升级**：保留 6 大农经核心维度作为默认预设，在顶部新增可折叠的 `st.data_editor` 自定义主题维度配置面板，支持增删改维度名称、可选 Stata 前缀与中英文逗号分隔关键词，提供“应用自定义维度”与“恢复默认 6 大农经维度”按钮，全站图表、密度表、导出面板与 Stata `.do` 完全动态联动；
+- **Tab 3 升级**：新增“政策编码理论框架”选择器，内置 **Rothwell & Zegveld 三分法（默认）**、**McDonnell & Elmore 四分法** 与 **自定义编码框架**（`st.data_editor` 自由增删类别与判定标准/关键词），动态拼装大模型 Prompt、动态生成堆叠图与学术解读，并强制要求缓存键纳入框架结构哈希、离线兜底模式不报 `KeyError`、Tab 4 动态适配当前类别列；
+- **规范与留痕**：同步更新 `.agents/skills/agri-policy-coding/SKILL.md`，重启验证无报错后记录日志并提交 Git。
+
+### 2. 设计与实现方案
+- **动态主题维度与词典重分词联动**：
+  - `src/text_processor.py` 新增 `retokenize_documents()`，当用户应用自定义维度时，自动将新关键词注册进 `jieba` 并重新分词，确保 Tab 1、Tab 2 词云/折线图与 Tab 4 面板严格同口径；
+  - `src/quant_analyzer.py` 全面解除 6 维度与 3 工具硬编码：新增 `dimensions_to_editor_df()`、`parse_dimensions_from_editor_df()`（自动清理并生成唯一合法 Stata ASCII 前缀如 `dim_5`）、`build_variable_dictionary()`；重构 `analyze_dimensions_by_year()`、`merge_tool_shares_into_panel()`、`generate_stata_do_script()` 与 `generate_markdown_report()`，完全依据当前启用维度与编码框架类别动态生成列、标签、趋势图命令与学术报告。
+- **多理论框架与防跨框架缓存污染**：
+  - `src/llm_coder.py` 内置 `PRESET_FRAMEWORKS`（Rothwell & Zegveld 三分法、McDonnell & Elmore 四分法）及 `parse_custom_framework_from_editor_df()` 自定义解析器；
+  - 新增 `compute_framework_hash()` 对框架名 + 类别名 + 判定标准 + 关键词计算 SHA-256 指纹并注入 `build_cache_key()`，彻底隔离不同框架与编辑后框架的本地缓存；
+  - 新增 `build_system_prompt(framework)` 动态约束 LLM 输出合法类别；重构离线规则兜底引擎 `_extract_terms_from_category()` + `_offline_classify_single_dynamic()`，自动从类别关键词与学术说明提取特征词并兜底，彻底杜绝四分法或自定义框架下的 `KeyError`；
+  - `src/visualizer.py` 新增 12 色学术色盘 `ACADEMIC_PALETTE`，`plot_dimension_trends()` 与 `plot_policy_tool_distribution()` 均自适应任意数量维度与理论类别。
+- **界面与 Skill 同步**：
+  - `app.py` 在 Tab 2 新增自定义维度 `st.data_editor`，在 Tab 3 新增三模式框架选择器、自适应多行 KPI 网格、带 `framework_hash` 键控的多选筛选器（防止切换框架触发 Streamlit 筛选默认值冲突），在 Tab 4 顶部展示完整维度与理论框架元数据溯源并联动四合一导出；
+  - 更新 `.agents/skills/agri-policy-coding/SKILL.md`，补充 McDonnell & Elmore 四分法与自定义框架编码规范及缓存隔离原则。
+
+### 3. 实际报错与修复过程
+- **自动化全面验证**：编写端到端测试脚本覆盖“删减默认维度 + 新增‘农业碳排放与双碳’与无前缀‘农村土地制度改革’维度”、“三套框架动态 Prompt 与离线兜底（含自定义框架某类别关键词留空边界条件）”、“三套框架缓存键互不冲突校验”、“动态 Stata `.do` 变量标签核验”及 `Streamlit AppTest` 连续切换三套框架执行编码。
+- **本轮未发生运行报错**：全部模块校验与 `AppTest` 一次性通过（0 异常、0 告警），服务在 `http://localhost:8501` 正常重启。
+
+### 4. Git Commit 摘要
+- Commit Message: `feat: 支持自定义主题维度与多套政策编码理论框架（三分法/四分法/自定义），全链路动态联动导出`
+- 主要变更：更新 `src/text_processor.py`、`src/quant_analyzer.py`、`src/llm_coder.py`、`src/visualizer.py`、`app.py`、`.agents/skills/agri-policy-coding/SKILL.md` 及交接/日志文档。

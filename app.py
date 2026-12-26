@@ -1,10 +1,10 @@
-"""AgriPolicy Miner —— 涉农政策文本挖掘与量化分析系统（Streamlit 主界面，第二阶段升级版）。"""
+"""AgriPolicy Miner —— 涉农政策文本挖掘与量化分析系统（可自定义维度与多理论框架科研版）。"""
 
 from __future__ import annotations
 
 import io
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -14,28 +14,35 @@ from src.llm_coder import (
     ENGINE_CONFIGS,
     build_cache_key,
     code_policy_clauses,
+    get_default_custom_framework_df,
+    get_preset_framework,
     has_env_api_key,
     load_cached_coding_result,
+    parse_custom_framework_from_editor_df,
     prepare_clause_records,
     resolve_base_url,
     save_coding_result_to_cache,
 )
 from src.quant_analyzer import (
-    AGRI_DIMENSIONS,
-    PANEL_VARIABLE_DICTIONARY,
     analyze_dimensions_by_year,
+    build_variable_dictionary,
     compute_word_frequencies,
+    dimensions_to_editor_df,
     ensure_dimension_words_loaded,
     generate_markdown_report,
     generate_stata_do_script,
+    get_all_dimension_keywords,
+    get_default_dimensions,
     get_top_keywords_df,
     merge_tool_shares_into_panel,
+    parse_dimensions_from_editor_df,
 )
 from src.text_processor import (
     load_sample_documents,
     load_stopwords,
     process_document,
     read_text_from_bytes,
+    retokenize_documents,
 )
 from src.visualizer import (
     generate_wordcloud_figure,
@@ -79,6 +86,7 @@ st.markdown(
         border-radius: 8px;
         margin-bottom: 0.9rem;
         font-size: 0.92rem;
+        line-height: 1.7;
     }
     </style>
     """,
@@ -87,20 +95,23 @@ st.markdown(
 
 
 def _init_session_state() -> None:
-    if "documents" not in st.session_state:
-        st.session_state["documents"] = []
-    if "data_source_label" not in st.session_state:
-        st.session_state["data_source_label"] = "尚未加载数据"
-    if "coding_result" not in st.session_state:
-        st.session_state["coding_result"] = None
-    if "coding_cache_key" not in st.session_state:
-        st.session_state["coding_cache_key"] = None
-    if "selected_engine" not in st.session_state:
-        st.session_state["selected_engine"] = "离线规则兜底"
-    if "model_name_input" not in st.session_state:
-        st.session_state["model_name_input"] = ENGINE_CONFIGS["离线规则兜底"]["default_model"]
-    if "custom_base_url" not in st.session_state:
-        st.session_state["custom_base_url"] = ""
+    defaults: Dict[str, Any] = {
+        "documents": [],
+        "data_source_label": "尚未加载数据",
+        "coding_result": None,
+        "coding_cache_key": None,
+        "selected_engine": "离线规则兜底",
+        "model_name_input": ENGINE_CONFIGS["离线规则兜底"]["default_model"],
+        "custom_base_url": "",
+        "active_dimensions": get_default_dimensions(),
+        "dim_editor_version": 0,
+        "custom_fw_name": "自定义涉农政策编码框架",
+        "custom_fw_df": get_default_custom_framework_df(),
+        "custom_fw_version": 0,
+    }
+    for k, v in defaults.items():
+        if k not in st.session_state:
+            st.session_state[k] = v
 
 
 def _sync_default_model() -> None:
@@ -112,30 +123,47 @@ def _build_excel_bytes(
     panel_df: pd.DataFrame,
     dim_long_df: pd.DataFrame,
     top_words_df: pd.DataFrame,
-    coded_df: pd.DataFrame | None,
+    var_dict_df: pd.DataFrame,
+    coded_df: Optional[pd.DataFrame],
 ) -> bytes:
-    """生成多工作表 Excel 文件字节流。"""
+    """生成多工作表 Excel 文件字节流（动态适配当前维度与编码框架）。"""
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         panel_df.to_excel(writer, sheet_name="Stata实证面板", index=False)
-        dim_long_df.to_excel(writer, sheet_name="六大维度年度演化", index=False)
+        dim_long_df.to_excel(writer, sheet_name="主题维度年度演化", index=False)
         top_words_df.to_excel(writer, sheet_name="高频涉农词表", index=False)
-        pd.DataFrame(PANEL_VARIABLE_DICTIONARY).to_excel(writer, sheet_name="变量定义说明", index=False)
+        var_dict_df.to_excel(writer, sheet_name="变量定义说明", index=False)
         if coded_df is not None and not coded_df.empty:
             coded_df.to_excel(writer, sheet_name="AI政策工具编码明细", index=False)
     return output.getvalue()
 
 
+def _render_dynamic_metric_grid(metrics: List[tuple[str, str, Optional[str]]]) -> None:
+    """按每行最多 4 列自适应渲染任意数量类别的指标卡片。"""
+    if not metrics:
+        return
+    per_row = min(4, len(metrics))
+    for i in range(0, len(metrics), per_row):
+        row_items = metrics[i : i + per_row]
+        cols = st.columns(len(row_items))
+        for col, (label, val, delta) in zip(cols, row_items):
+            if delta is not None:
+                col.metric(label, val, delta)
+            else:
+                col.metric(label, val)
+
+
 def main() -> None:
     _init_session_state()
-    ensure_dimension_words_loaded()
+    active_dimensions: Dict[str, Dict[str, Any]] = st.session_state["active_dimensions"]
+    ensure_dimension_words_loaded(active_dimensions)
 
     # 顶部标题横幅
     st.markdown(
         """
         <div class="hero-banner">
             <h1>🌾 AgriPolicy Miner · 涉农政策文本挖掘与量化分析系统</h1>
-            <p>面向农业经济管理实证研究：2020–2026 中央一号文件全文库 · 每万字词频密度演化 · 多引擎政策工具 AI 编码与本地缓存 · Stata 面板与 .do 脚本一键导出</p>
+            <p>面向农业经济管理实证研究：可自定义主题维度 · 多理论框架政策工具 AI 编码与缓存 · 每万字词频密度演化 · Stata 面板与 .do 脚本一键导出</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -193,7 +221,7 @@ def main() -> None:
                 effective_url = resolve_base_url(engine, custom_base_url) or default_url
                 st.caption(f"当前生效接口：`{effective_url}`")
         else:
-            st.info("当前为【离线规则兜底模式】，无需 API Key 即可完整演示政策工具三分法编码与学术解读。")
+            st.info("当前为【离线规则兜底模式】，无需 API Key 即可对任意理论框架或自定义框架演示编码。")
 
         st.divider()
         st.subheader("2. 政策文本导入")
@@ -217,7 +245,9 @@ def main() -> None:
             st.rerun()
 
         if load_sample_clicked:
-            sample_docs = load_sample_documents()
+            sample_docs = load_sample_documents(
+                extra_dict_words=get_all_dimension_keywords(active_dimensions)
+            )
             if sample_docs:
                 st.session_state["documents"] = sample_docs
                 st.session_state["coding_result"] = None
@@ -253,29 +283,30 @@ def main() -> None:
 
         st.divider()
         st.caption(f"当前数据源：{st.session_state['data_source_label']}")
-        st.caption("数据安全提示：所有本地缓存存于 data/cache/（已被 Git 忽略），绝不落盘你的 API Key。")
+        st.caption(f"当前主题维度数：{len(active_dimensions)} 个")
+        st.caption("数据安全提示：本地缓存存于 data/cache/（已被 Git 忽略），绝不落盘你的 API Key。")
 
     # ==================== 主区域 ====================
     docs: List[Dict[str, Any]] = st.session_state["documents"]
 
     if not docs:
         st.info("👈 请先在左侧边栏点击 **「📂 加载内置一号文件」** 一键载入 2020—2026 年共 7 份真实中央一号文件全文，或批量上传自定义政策文件（支持 `.txt` / `.docx` / `.pdf`）。")
-        with st.expander("查看 AgriPolicy Miner 内置的六大农经研究维度", expanded=True):
+        with st.expander(f"查看当前启用的主题维度预设（共 {len(active_dimensions)} 个，加载数据后可在 Tab 2 自由增删编辑）", expanded=True):
             dim_preview = pd.DataFrame(
                 [
                     {
-                        "农经核心维度": dim_name,
+                        "研究主题维度": dim_name,
                         "Stata 变量前缀": meta["code"],
                         "代表性关键词（节选）": "、".join(meta["keywords"][:10]),
                     }
-                    for dim_name, meta in AGRI_DIMENSIONS.items()
+                    for dim_name, meta in active_dimensions.items()
                 ]
             )
             st.dataframe(dim_preview, width="stretch", hide_index=True)
         return
 
-    # 预先计算面板与维度统计
-    panel_df, dim_long_df = analyze_dimensions_by_year(docs)
+    # 动态计算当前启用维度的面板与长表
+    panel_df, dim_long_df = analyze_dimensions_by_year(docs, dimensions=active_dimensions)
     top_words_all_df = get_top_keywords_df(docs, top_n=50)
 
     tab1, tab2, tab3, tab4 = st.tabs(
@@ -341,17 +372,93 @@ def main() -> None:
                 preview_cl = cl if len(cl) <= 130 else cl[:130] + "…"
                 st.markdown(f"{i}. {preview_cl}")
 
-    # ---------- Tab 2: 主题演化与可视化 ----------
+    # ---------- Tab 2: 主题演化与可视化（支持自定义维度） ----------
     with tab2:
-        st.subheader("六大农经核心维度年度演化趋势")
+        with st.expander(
+            f"🛠️ 自定义主题维度配置（当前启用 {len(active_dimensions)} 个维度｜支持自由增删研究方向与关键词）",
+            expanded=False,
+        ):
+            st.caption(
+                "你可以直接双击单元格编辑现有维度，或在表格底部点击 `+` 新增任意研究方向（如“农业碳排放”“土地流转”“农业保险”等）。"
+                "关键词支持中文或英文逗号分隔；“Stata变量前缀”留空时将自动生成合法英文变量名。"
+            )
+            dim_editor_key = f"dim_data_editor_{st.session_state['dim_editor_version']}"
+            edited_dim_df = st.data_editor(
+                dimensions_to_editor_df(active_dimensions),
+                num_rows="dynamic",
+                width="stretch",
+                hide_index=True,
+                key=dim_editor_key,
+                column_config={
+                    "维度名称": st.column_config.TextColumn("维度名称", width="medium", required=True),
+                    "Stata变量前缀": st.column_config.TextColumn(
+                        "Stata变量前缀（可选）",
+                        width="small",
+                        help="建议使用英文下划线格式（如 agri_carbon），留空自动生成 dim_1 等。",
+                    ),
+                    "关键词（中/英文逗号分隔）": st.column_config.TextColumn(
+                        "关键词（中/英文逗号分隔）",
+                        width="large",
+                        required=True,
+                    ),
+                },
+            )
+
+            dim_btn1, dim_btn2, _ = st.columns([1.2, 1.4, 2.4])
+            apply_dims_clicked = dim_btn1.button("✅ 应用自定义维度", type="primary", width="stretch")
+            reset_dims_clicked = dim_btn2.button("↩️ 恢复默认 6 大农经维度", width="stretch")
+
+            if apply_dims_clicked:
+                parsed_dims, parse_warns = parse_dimensions_from_editor_df(edited_dim_df)
+                for w in parse_warns:
+                    st.warning(w)
+                if not parsed_dims:
+                    st.error("未能解析出任何有效维度，请确保至少有一行同时填写了维度名称与关键词。")
+                else:
+                    st.session_state["active_dimensions"] = parsed_dims
+                    st.session_state["dim_editor_version"] += 1
+                    # 将新增自定义关键词注入 jieba 并重新分词，确保全站指标与词云严格同步
+                    st.session_state["documents"] = retokenize_documents(
+                        docs,
+                        extra_dict_words=get_all_dimension_keywords(parsed_dims),
+                    )
+                    st.success(f"已应用自定义主题维度（共 {len(parsed_dims)} 个），图表与导出面板已同步更新！")
+                    st.rerun()
+
+            if reset_dims_clicked:
+                default_dims = get_default_dimensions()
+                st.session_state["active_dimensions"] = default_dims
+                st.session_state["dim_editor_version"] += 1
+                st.session_state["documents"] = retokenize_documents(
+                    docs,
+                    extra_dict_words=get_all_dimension_keywords(default_dims),
+                )
+                st.success("已恢复默认 6 大农经核心维度！")
+                st.rerun()
+
+        st.subheader(f"主题维度年度演化趋势（当前启用 {len(active_dimensions)} 个维度）")
         metric_choice = st.radio(
             "选择纵轴量化指标",
-            options=["每万字词频密度", "关注度占比(%)", "词频", "六维内部占比(%)"],
+            options=["每万字词频密度", "关注度占比(%)", "词频", "维度内部占比(%)"],
             horizontal=True,
             help="“每万字词频密度”= 维度词频 / 当年总字符数 × 10000，可消除不同年份文件篇幅差异，更符合计量实证规范。",
         )
         fig_trend = plot_dimension_trends(dim_long_df, metric_col=metric_choice)
         st.plotly_chart(fig_trend, width="stretch")
+
+        with st.expander("📋 查看各年度主题维度每万字词频密度明细表"):
+            if not dim_long_df.empty:
+                pivot_density = (
+                    dim_long_df.pivot_table(
+                        index="年份",
+                        columns="维度",
+                        values="每万字词频密度",
+                        aggfunc="sum",
+                        fill_value=0.0,
+                    )
+                    .reset_index()
+                )
+                st.dataframe(pivot_density, width="stretch", hide_index=True)
 
         st.divider()
         vis_col1, vis_col2 = st.columns([1.05, 1])
@@ -377,9 +484,100 @@ def main() -> None:
                 plt.close(wc_fig)
                 st.caption(f"自动检测中文字体：`{font_used}`")
 
-    # ---------- Tab 3: AI 政策工具编码 ----------
+    # ---------- Tab 3: AI 政策工具编码（多理论框架 + 自定义框架） ----------
     with tab3:
-        st.subheader("Rothwell & Zegveld 政策工具三分法编码（供给型 / 需求型 / 环境型）")
+        st.subheader("🧭 政策编码理论框架与 AI 条款分类")
+
+        fw_option = st.selectbox(
+            "选择政策编码理论框架",
+            options=[
+                "Rothwell & Zegveld 政策工具三分法（默认）",
+                "McDonnell & Elmore 政策工具四分法",
+                "自定义编码框架",
+            ],
+            help="可一键切换经典公共政策工具理论模板，或选择“自定义编码框架”自由定义任意分析类别与判定标准。",
+        )
+
+        active_framework: Optional[Dict[str, Any]] = None
+        fw_validation_warnings: List[str] = []
+
+        if fw_option.startswith("Rothwell & Zegveld"):
+            active_framework = get_preset_framework("Rothwell & Zegveld 政策工具三分法")
+            st.info(f"**理论说明**：{active_framework['description']}")
+            with st.expander("查看本框架各类别判定标准与参考关键词"):
+                fw_ref_df = pd.DataFrame(
+                    [
+                        {
+                            "类别名称": c["name"],
+                            "Stata 列前缀": c["code"],
+                            "判定标准与学术说明": c["description"],
+                            "代表关键词（节选）": "、".join(c["keywords"][:10]),
+                        }
+                        for c in active_framework["categories"]
+                    ]
+                )
+                st.dataframe(fw_ref_df, width="stretch", hide_index=True)
+
+        elif fw_option.startswith("McDonnell & Elmore"):
+            active_framework = get_preset_framework("McDonnell & Elmore 政策工具四分法")
+            st.info(f"**理论说明**：{active_framework['description']}")
+            with st.expander("查看本框架各类别判定标准与参考关键词", expanded=True):
+                fw_ref_df = pd.DataFrame(
+                    [
+                        {
+                            "类别名称": c["name"],
+                            "Stata 列前缀": c["code"],
+                            "判定标准与学术说明": c["description"],
+                            "代表关键词（节选）": "、".join(c["keywords"][:10]),
+                        }
+                        for c in active_framework["categories"]
+                    ]
+                )
+                st.dataframe(fw_ref_df, width="stretch", hide_index=True)
+
+        else:
+            st.markdown(
+                "请在下方自定义你的政策编码框架名称与类别清单（支持自由增删行）。大模型将严格依据你定义的类别名称与判定标准执行编码；"
+                "离线规则兜底模式也会自动提取你填写的关键词与说明短语进行匹配。"
+            )
+            cf_col1, cf_col2 = st.columns([2.2, 1])
+            with cf_col1:
+                custom_fw_name = st.text_input(
+                    "自定义框架名称（将写入导出报告与 Stata 脚本注释）",
+                    key="custom_fw_name",
+                )
+            with cf_col2:
+                st.write("")
+                st.write("")
+                if st.button("↩️ 恢复自定义示例模板", width="stretch"):
+                    st.session_state["custom_fw_df"] = get_default_custom_framework_df()
+                    st.session_state["custom_fw_name"] = "自定义涉农政策编码框架"
+                    st.session_state["custom_fw_version"] += 1
+                    st.rerun()
+
+            edited_fw_df = st.data_editor(
+                st.session_state["custom_fw_df"],
+                num_rows="dynamic",
+                width="stretch",
+                hide_index=True,
+                key=f"custom_fw_editor_{st.session_state['custom_fw_version']}",
+                column_config={
+                    "类别名称": st.column_config.TextColumn("类别名称", width="small", required=True),
+                    "判定标准与学术说明": st.column_config.TextColumn("判定标准与学术说明", width="large"),
+                    "代表关键词（中/英文逗号分隔）": st.column_config.TextColumn(
+                        "代表关键词（中/英文逗号分隔，供大模型参考及离线兜底匹配）",
+                        width="large",
+                    ),
+                },
+            )
+            active_framework, fw_validation_warnings = parse_custom_framework_from_editor_df(
+                edited_fw_df,
+                custom_name=custom_fw_name,
+            )
+            for w in fw_validation_warnings:
+                st.warning(w)
+
+        st.divider()
 
         scope_col1, scope_col2 = st.columns([1.3, 1])
         with scope_col1:
@@ -412,143 +610,183 @@ def main() -> None:
             mode=coding_mode,
             max_clauses_per_doc=max_clauses_per_doc,
         )
-        cache_key = build_cache_key(
-            docs=docs,
-            engine=engine,
-            model_name=model_name,
-            custom_base_url=custom_base_url,
-            mode=coding_mode,
-            max_clauses_per_doc=max_clauses_per_doc,
-        )
 
-        # 自动检测当前配置是否命中 data/cache/ 本地缓存（刷新或切换配置后免重复调用扣费）
-        cached_hit = load_cached_coding_result(cache_key)
-        if (
-            cached_hit is not None
-            and st.session_state.get("coding_cache_key") != cache_key
-            and st.session_state.get("coding_result") is None
-        ):
-            st.session_state["coding_result"] = cached_hit
-            st.session_state["coding_cache_key"] = cache_key
+        if active_framework is None:
+            st.error("当前自定义编码框架缺少足够的有效类别（至少需要 2 个），请完善上方表格后再开始编码。")
+        else:
+            cache_key = build_cache_key(
+                docs=docs,
+                engine=engine,
+                model_name=model_name,
+                custom_base_url=custom_base_url,
+                mode=coding_mode,
+                max_clauses_per_doc=max_clauses_per_doc,
+                framework=active_framework,
+            )
+            cached_hit = load_cached_coding_result(cache_key)
 
-        btn_c1, btn_c2, btn_c3 = st.columns([1.4, 1.1, 1.5])
-        run_coding = btn_c1.button(
-            f"🚀 开始政策工具编码（共 {len(clause_records)} 条）",
-            type="primary",
-            width="stretch",
-        )
-        force_recoding = btn_c2.button(
-            "🔄 重新强制编码",
-            width="stretch",
-            help="忽略 data/cache/ 中的本地缓存，重新调用当前模型执行编码。",
-        )
-        with btn_c3:
-            if cached_hit is not None:
-                st.caption(f"💾 本地已有匹配缓存（{cached_hit.get('generated_at', '')}），点击“开始编码”将秒级复用。")
-            else:
-                st.caption(f"当前引擎：**{engine}** (`{model_name}`)")
-
-        if run_coding or force_recoding:
-            if run_coding and not force_recoding and cached_hit is not None:
+            # 若用户切换了编码理论框架，自动切换为对应缓存或清空旧框架结果，杜绝跨框架错位显示
+            current_res = st.session_state.get("coding_result")
+            if current_res is not None and current_res.get("framework_hash") != active_framework["framework_hash"]:
+                if cached_hit is not None:
+                    st.session_state["coding_result"] = cached_hit
+                    st.session_state["coding_cache_key"] = cache_key
+                else:
+                    st.session_state["coding_result"] = None
+                    st.session_state["coding_cache_key"] = None
+            elif current_res is None and cached_hit is not None and st.session_state.get("coding_cache_key") != cache_key:
                 st.session_state["coding_result"] = cached_hit
                 st.session_state["coding_cache_key"] = cache_key
-                st.success(f"✅ 已直接复用本地缓存结果（原生成时间：{cached_hit.get('generated_at', '')}），未重复消耗 API 额度！")
-            else:
-                progress_bar = st.progress(0.0)
-                status_box = st.empty()
 
-                def _on_progress(done_batches: int, total_batches: int, msg: str) -> None:
-                    ratio = min(1.0, max(0.0, done_batches / max(1, total_batches)))
-                    progress_bar.progress(ratio)
-                    status_box.info(msg)
-
-                res = code_policy_clauses(
-                    clause_records=clause_records,
-                    engine=engine,
-                    model_name=model_name,
-                    api_key=api_key_input,
-                    custom_base_url=custom_base_url,
-                    coding_mode=coding_mode,
-                    progress_callback=_on_progress,
-                )
-                progress_bar.progress(1.0)
-                if not res.get("aborted"):
-                    saved_path = save_coding_result_to_cache(cache_key, res)
-                    res["cache_file"] = saved_path
-                    status_box.success(f"编码完成（共 {len(res['df'])} 条），结果已缓存至本地 `data/cache/`。")
-                else:
-                    status_box.empty()
-
-                st.session_state["coding_result"] = res
-                st.session_state["coding_cache_key"] = cache_key
-
-        coding_result = st.session_state.get("coding_result")
-        if coding_result is None:
-            st.info("点击上方按钮即可启动政策工具三分法编码（未配置 API Key 时可直接用“离线规则兜底”模式演示）。")
-        else:
-            if coding_result.get("fatal_error"):
-                st.error(coding_result["fatal_error"])
-            else:
-                if coding_result.get("from_cache"):
-                    st.success(
-                        f"💾 当前展示结果来自本地缓存（引擎：`{coding_result.get('engine_used', '')}`，"
-                        f"生成时间：`{coding_result.get('generated_at', '')}`）。如需刷新可点击「🔄 重新强制编码」。"
+            btn_c1, btn_c2, btn_c3 = st.columns([1.4, 1.1, 1.5])
+            run_coding = btn_c1.button(
+                f"🚀 开始政策工具编码（共 {len(clause_records)} 条）",
+                type="primary",
+                width="stretch",
+            )
+            force_recoding = btn_c2.button(
+                "🔄 重新强制编码",
+                width="stretch",
+                help="忽略 data/cache/ 中当前框架对应的本地缓存，重新调用当前模型执行编码。",
+            )
+            with btn_c3:
+                if cached_hit is not None:
+                    st.caption(
+                        f"💾 已命中【{active_framework['name']}】本地缓存（{cached_hit.get('generated_at', '')}），点击“开始编码”将秒级复用。"
                     )
-                if coding_result.get("warning"):
-                    st.warning(coding_result["warning"])
+                else:
+                    st.caption(f"当前框架：**{active_framework['name']}** ｜ 引擎：**{engine}** (`{model_name}`)")
 
-                res_df: pd.DataFrame = coding_result["df"]
-                total_n = len(res_df)
-                counts = res_df["工具大类"].value_counts() if not res_df.empty else {}
+            if run_coding or force_recoding:
+                if run_coding and not force_recoding and cached_hit is not None:
+                    st.session_state["coding_result"] = cached_hit
+                    st.session_state["coding_cache_key"] = cache_key
+                    st.success(f"✅ 已复用【{active_framework['name']}】本地缓存结果（原生成时间：{cached_hit.get('generated_at', '')}），未重复扣费！")
+                else:
+                    progress_bar = st.progress(0.0)
+                    status_box = st.empty()
 
-                m1, m2, m3, m4 = st.columns(4)
-                m1.metric("已编码条款总数", f"{total_n} 条")
-                for col_box, tool_label in zip((m2, m3, m4), ("供给型", "需求型", "环境型")):
-                    cnt = int(counts.get(tool_label, 0)) if total_n > 0 else 0
-                    pct = cnt / total_n * 100 if total_n > 0 else 0.0
-                    col_box.metric(f"{tool_label}工具", f"{cnt} 条", f"{pct:.1f}%")
+                    def _on_progress(done_batches: int, total_batches: int, msg: str) -> None:
+                        ratio = min(1.0, max(0.0, done_batches / max(1, total_batches)))
+                        progress_bar.progress(ratio)
+                        status_box.info(msg)
 
-                fig_tool = plot_policy_tool_distribution(res_df)
-                st.plotly_chart(fig_tool, width="stretch")
+                    res = code_policy_clauses(
+                        clause_records=clause_records,
+                        engine=engine,
+                        model_name=model_name,
+                        api_key=api_key_input,
+                        custom_base_url=custom_base_url,
+                        framework=active_framework,
+                        coding_mode=coding_mode,
+                        progress_callback=_on_progress,
+                    )
+                    progress_bar.progress(1.0)
+                    if not res.get("aborted"):
+                        saved_path = save_coding_result_to_cache(cache_key, res)
+                        res["cache_file"] = saved_path
+                        status_box.success(
+                            f"已按【{active_framework['name']}】完成 {len(res['df'])} 条条款编码，并写入本地缓存。"
+                        )
+                    else:
+                        status_box.empty()
 
-                st.subheader("AI 农经学术解读")
-                st.markdown(
-                    f'<div class="academic-card">{coding_result["academic_summary"]}</div>',
-                    unsafe_allow_html=True,
+                    st.session_state["coding_result"] = res
+                    st.session_state["coding_cache_key"] = cache_key
+
+            coding_result = st.session_state.get("coding_result")
+            if coding_result is None:
+                st.info(
+                    f"点击上方按钮即可按【{active_framework['name']}】执行政策工具编码"
+                    "（未配置 API Key 时可直接用“离线规则兜底”模式演示）。"
                 )
+            else:
+                if coding_result.get("fatal_error"):
+                    st.error(coding_result["fatal_error"])
+                else:
+                    if coding_result.get("from_cache"):
+                        st.success(
+                            f"💾 当前展示结果来自本地缓存（框架：`{coding_result.get('framework_name', '')}`｜"
+                            f"引擎：`{coding_result.get('engine_used', '')}`｜生成时间：`{coding_result.get('generated_at', '')}`）。"
+                        )
+                    if coding_result.get("warning"):
+                        st.warning(coding_result["warning"])
 
-                st.subheader("逐条政策工具编码明细表")
-                filter_tool = st.multiselect(
-                    "按工具大类筛选",
-                    options=["供给型", "需求型", "环境型"],
-                    default=["供给型", "需求型", "环境型"],
-                )
-                filtered_df = res_df[res_df["工具大类"].isin(filter_tool)] if not res_df.empty else res_df
-                st.dataframe(filtered_df, width="stretch", hide_index=True)
+                    res_df: pd.DataFrame = coding_result["df"]
+                    res_cats = coding_result.get("framework_categories") or [
+                        {"name": c["name"], "code": c["code"]} for c in active_framework["categories"]
+                    ]
+                    cat_names = [c["name"] for c in res_cats]
+                    total_n = len(res_df)
+                    counts = res_df["工具大类"].value_counts() if not res_df.empty else {}
 
-    # 汇总最新编码结果供 Tab 4 导出使用
+                    metric_items: List[tuple[str, str, Optional[str]]] = [("已编码条款总数", f"{total_n} 条", None)]
+                    for tool_label in cat_names:
+                        cnt = int(counts.get(tool_label, 0)) if total_n > 0 else 0
+                        pct = cnt / total_n * 100 if total_n > 0 else 0.0
+                        metric_items.append((tool_label, f"{cnt} 条", f"{pct:.1f}%"))
+                    _render_dynamic_metric_grid(metric_items)
+
+                    fig_tool = plot_policy_tool_distribution(
+                        res_df,
+                        framework_name=coding_result.get("framework_name", active_framework["name"]),
+                        category_order=cat_names,
+                    )
+                    st.plotly_chart(fig_tool, width="stretch")
+
+                    st.subheader("AI 农经学术解读")
+                    st.markdown(
+                        f'<div class="academic-card">{coding_result["academic_summary"]}</div>',
+                        unsafe_allow_html=True,
+                    )
+
+                    st.subheader("逐条政策工具编码明细表")
+                    filter_key = f"tool_filter_{coding_result.get('framework_hash', 'default')}"
+                    filter_tool = st.multiselect(
+                        "按当前框架类别筛选",
+                        options=cat_names,
+                        default=cat_names,
+                        key=filter_key,
+                    )
+                    filtered_df = res_df[res_df["工具大类"].isin(filter_tool)] if not res_df.empty else res_df
+                    st.dataframe(filtered_df, width="stretch", hide_index=True)
+
+    # ==================== 汇总最新动态状态供 Tab 4 导出 ====================
     active_coding = st.session_state.get("coding_result")
     has_valid_coding = bool(active_coding and not active_coding.get("aborted") and not active_coding["df"].empty)
     coded_df = active_coding["df"] if has_valid_coding else None
-    export_panel_df = merge_tool_shares_into_panel(panel_df, coded_df)
+    coded_fw_name = active_coding.get("framework_name") if has_valid_coding else None
+    coded_fw_cats = active_coding.get("framework_categories") if has_valid_coding else None
+
+    export_panel_df = merge_tool_shares_into_panel(
+        panel_df,
+        coded_df,
+        framework_categories=coded_fw_cats,
+    )
+    dynamic_var_dict_df = pd.DataFrame(
+        build_variable_dictionary(active_dimensions, coded_fw_cats if has_valid_coding else None)
+    )
     panel_engine_label = (
         active_coding.get("engine_used", "未知引擎")
         if has_valid_coding
-        else "尚未执行 AI 政策工具编码（仅含六大农经维度指标）"
+        else "尚未执行 AI 政策工具编码（仅含主题维度指标）"
     )
+    panel_fw_label = coded_fw_name or "尚未执行政策工具编码"
     panel_generated_at = (
         active_coding.get("generated_at")
         if has_valid_coding and active_coding.get("generated_at")
         else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     )
 
-    # ---------- Tab 4: 实证面板导出 ----------
+    # ---------- Tab 4: 实证面板导出（完全动态联动） ----------
     with tab4:
-        st.subheader("Stata 实证面板数据预览（含每万字词频密度）")
+        st.subheader("Stata 实证面板数据预览（动态适配当前主题维度与编码框架）")
         st.markdown(
             f"""
             <div class="meta-strip">
-                <strong>🔎 当前面板元数据溯源</strong> &nbsp;|&nbsp;
+                <strong>🔎 当前实证面板元数据溯源</strong><br/>
+                <strong>启用主题维度：</strong><code>共 {len(active_dimensions)} 个（{'、'.join(active_dimensions.keys())}）</code> &nbsp;|&nbsp;
+                <strong>编码理论框架：</strong><code>{panel_fw_label}</code><br/>
                 <strong>编码引擎来源：</strong><code>{panel_engine_label}</code> &nbsp;|&nbsp;
                 <strong>生成时间：</strong><code>{panel_generated_at}</code> &nbsp;|&nbsp;
                 <strong>样本跨度：</strong><code>{year_span}</code>（{len(docs)} 份文件）
@@ -557,26 +795,35 @@ def main() -> None:
             unsafe_allow_html=True,
         )
         st.markdown(
-            "下表按年度汇总了文本总字数、有效分词数以及六大农经核心维度的词频（`*_freq`）、**每万字词频密度**（`*_per_10k`，消除篇幅偏差）"
-            "与关注度占比（`*_attn_pct`）；完成「AI 政策工具编码」后，三类工具年度占比将自动并入面板。"
+            "下表按年度动态汇总了文本总字数、有效分词数，以及当前启用的全部主题维度词频（`*_freq`）、**每万字词频密度**（`*_per_10k`）与关注度占比（`*_attn_pct`）；"
+            "完成「AI 政策工具编码」后，当前选定/自定义理论框架的各类别条款数与占比将自动并入面板。"
         )
         st.dataframe(export_panel_df, width="stretch", hide_index=True)
 
         stata_do_code = generate_stata_do_script(
             panel_df=export_panel_df,
+            dimensions=active_dimensions,
+            framework_name=panel_fw_label,
+            framework_categories=coded_fw_cats if has_valid_coding else None,
             engine_label=panel_engine_label,
             generated_at=panel_generated_at,
             csv_filename="agripolicy_panel.csv",
         )
 
-        with st.expander("📋 查看变量定义说明表"):
-            st.dataframe(pd.DataFrame(PANEL_VARIABLE_DICTIONARY), width="stretch", hide_index=True)
+        with st.expander("📋 查看当前面板动态变量定义说明表"):
+            st.dataframe(dynamic_var_dict_df, width="stretch", hide_index=True)
 
         with st.expander("📈 预览可直接运行的 Stata 实证代码（agripolicy_analysis.do）", expanded=True):
             st.code(stata_do_code, language="stata")
 
         st.subheader("一键导出研究数据、Stata 脚本与学术报告")
-        excel_bytes = _build_excel_bytes(export_panel_df, dim_long_df, top_words_all_df, coded_df)
+        excel_bytes = _build_excel_bytes(
+            export_panel_df,
+            dim_long_df,
+            top_words_all_df,
+            dynamic_var_dict_df,
+            coded_df,
+        )
         # Windows Excel 防乱码：显式使用 utf-8-sig
         csv_bytes = export_panel_df.to_csv(index=False).encode("utf-8-sig")
         md_report = generate_markdown_report(
@@ -584,6 +831,9 @@ def main() -> None:
             panel_df=export_panel_df,
             dim_long_df=dim_long_df,
             top_words_df=top_words_all_df,
+            dimensions=active_dimensions,
+            framework_name=panel_fw_label,
+            framework_categories=coded_fw_cats if has_valid_coding else None,
             coded_df=coded_df,
             academic_summary=active_coding["academic_summary"] if has_valid_coding else None,
             coding_engine=panel_engine_label if has_valid_coding else None,

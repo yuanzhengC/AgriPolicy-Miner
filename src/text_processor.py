@@ -283,6 +283,23 @@ def process_document(
     }
 
 
+def retokenize_documents(
+    docs: List[Dict[str, Any]],
+    extra_dict_words: Optional[Iterable[str]] = None,
+) -> List[Dict[str, Any]]:
+    """当用户新增自定义主题维度关键词后，动态注册词典并重新分词，保证统计与词云口径一致。"""
+    init_jieba_dict(extra_words=extra_dict_words)
+    stopwords = load_stopwords()
+    updated: List[Dict[str, Any]] = []
+    for doc in docs:
+        tokens = tokenize_text(doc.get("raw_text", ""), stopwords=stopwords)
+        new_doc = dict(doc)
+        new_doc["tokens"] = tokens
+        new_doc["token_count"] = len(tokens)
+        updated.append(new_doc)
+    return updated
+
+
 def load_sample_documents(
     sample_dir: Path = DEFAULT_SAMPLE_DIR,
     extra_dict_words: Optional[Iterable[str]] = None,
